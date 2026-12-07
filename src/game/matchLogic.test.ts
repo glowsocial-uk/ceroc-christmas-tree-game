@@ -584,7 +584,7 @@ test('validateRosterForPublish, preparePublishPayload, and publishRosterToGitHub
       return new Response(
         JSON.stringify({
           sha: 'new-commit-sha-1',
-          html_url: 'https://github.com/glowsocial-uk/ceroc-christmas-tree-game/commit/new-commit-sha-1',
+          html_url: 'https://github.com/Ceroc-Socials/ceroc-christmas-tree-game/commit/new-commit-sha-1',
         }),
         { status: 201 },
       );
@@ -648,19 +648,19 @@ test('updateIndexHtmlOgTags and publishRosterToGitHub commit og-preview-live.jpg
   const sampleHtml = `<!doctype html>
 <html>
   <head>
-    <meta property="og:image" content="https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview.png" />
-    <meta property="og:image:secure_url" content="https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview.png" />
+    <meta property="og:image" content="https://Ceroc-Socials.github.io/ceroc-christmas-tree-game/og-preview.png" />
+    <meta property="og:image:secure_url" content="https://Ceroc-Socials.github.io/ceroc-christmas-tree-game/og-preview.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta name="twitter:image" content="https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview.png" />
+    <meta name="twitter:image" content="https://Ceroc-Socials.github.io/ceroc-christmas-tree-game/og-preview.png" />
   </head>
 </html>`;
 
   const updatedHtml = updateIndexHtmlOgTags(sampleHtml, 1733560000123);
   assert.ok(
     updatedHtml.includes(
-      'https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview-live.jpg?v=1733560000123',
+      'https://Ceroc-Socials.github.io/ceroc-christmas-tree-game/og-preview-live.jpg?v=1733560000123',
     ),
   );
   assert.ok(updatedHtml.includes('content="image/jpeg"'));
