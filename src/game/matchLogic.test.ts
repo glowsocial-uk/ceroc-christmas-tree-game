@@ -40,6 +40,7 @@ import {
 import { estimateDataUrlBytes } from '../utils/imageUpload';
 import {
   HOST_PASSCODE,
+  isAdminTriggerVisibleFromUrl,
   shouldOpenHostGateFromUrl,
   verifyHostPasscode,
 } from '../utils/hostGate';
@@ -419,6 +420,11 @@ test('host gate verifies passcode and URL triggers accurately', () => {
   assert.equal(shouldOpenHostGateFromUrl('', '#staff'), true);
   assert.equal(shouldOpenHostGateFromUrl('', '#edit-roster'), true);
   assert.equal(shouldOpenHostGateFromUrl('', ''), false);
+
+  assert.equal(isAdminTriggerVisibleFromUrl('?admin=1'), true);
+  assert.equal(isAdminTriggerVisibleFromUrl('?foo=bar&admin=1'), true);
+  assert.equal(isAdminTriggerVisibleFromUrl('?admin=0'), false);
+  assert.equal(isAdminTriggerVisibleFromUrl(''), false);
 });
 
 test('formatFestiveTreeLabel converts generic Tree N labels and preserves custom labels', () => {

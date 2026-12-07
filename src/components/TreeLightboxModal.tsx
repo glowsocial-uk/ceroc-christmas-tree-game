@@ -157,7 +157,7 @@ export function TreeLightboxModal({
             className={
               zoomed
                 ? 'w-[180vw] sm:w-[1100px] max-w-none h-auto rounded-xl object-contain'
-                : 'max-h-[72vh] w-auto max-w-full rounded-xl object-contain'
+                : 'max-h-[72vh] supports-[height:100dvh]:max-h-[72dvh] w-auto max-w-full rounded-xl object-contain'
             }
           />
         </button>

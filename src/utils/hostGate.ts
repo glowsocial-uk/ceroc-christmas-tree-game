@@ -17,6 +17,11 @@ export function verifyHostPasscode(input: string): boolean {
   return input.trim().toLowerCase() === HOST_PASSCODE.toLowerCase();
 }
 
+export function isAdminTriggerVisibleFromUrl(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return params.get('admin')?.trim() === '1';
+}
+
 export function shouldOpenHostGateFromUrl(search: string, hash: string): boolean {
   const normalizedHash = hash.trim().toLowerCase();
   if (

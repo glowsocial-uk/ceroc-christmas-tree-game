@@ -30,7 +30,10 @@ const ManageTeachersModal = lazy(() =>
 import { createInitialRoundState, roundReducer } from './game/matchLogic';
 import { createDefaultRoster, DEFAULT_BADGE_LOGO_URL } from './game/sampleRoster';
 import { PersonalBests, RosterConfig, TeacherEntry } from './game/types';
-import { shouldOpenHostGateFromUrl } from './utils/hostGate';
+import {
+  isAdminTriggerVisibleFromUrl,
+  shouldOpenHostGateFromUrl,
+} from './utils/hostGate';
 import {
   computeNextPersonalBests,
   loadPersonalBests,
@@ -68,7 +71,7 @@ export default function App() {
   const [isNewBest, setIsNewBest] = useState(false);
   const scoredRoundRef = useRef(false);
 
-  // Discreet host gate state (UI convenience only; never persisted)
+  // Discreet host gate state (UI convenience only; trigger hidden unless ?admin=1)
   const [isHostUnlocked, setIsHostUnlocked] = useState(false);
   const [isPasscodeOpen, setIsPasscodeOpen] = useState(() =>
     typeof window !== 'undefined'
@@ -76,6 +79,16 @@ export default function App() {
       : false,
   );
   const [isManageOpen, setIsManageOpen] = useState(false);
+  const showAdminTrigger =
+    isHostUnlocked ||
+    (typeof window !== 'undefined'
+      ? isAdminTriggerVisibleFromUrl(window.location.search)
+      : false);
+
+  // Double-tap submit guard for Check My Matches on slower mobile webviews
+  const [isCheckDebouncing, setIsCheckDebouncing] = useState(false);
+  const submitCheckLockRef = useRef(false);
+  const checkDebounceTimerRef = useRef<number | null>(null);
 
   const totalPairs = round.shuffledTeachers.length;
   const lockedCount = Object.keys(round.lockedMatches).length;
@@ -83,7 +96,11 @@ export default function App() {
   const pairedCount = lockedCount + draftCount;
   const isResolvingBounce = Object.keys(round.bouncingWrongTrees).length > 0;
   const canCheckMatches =
-    totalPairs > 0 && pairedCount === totalPairs && !round.isComplete && !isResolvingBounce;
+    totalPairs > 0 &&
+    pairedCount === totalPairs &&
+    !round.isComplete &&
+    !isResolvingBounce &&
+    !isCheckDebouncing;
 
   useEffect(() => {
     document.body.dataset.state = round.isComplete ? 'gameover' : 'playing';
@@ -191,12 +208,41 @@ export default function App() {
     : undefined;
 
   const startNewRound = (nextRoster: RosterConfig = roster) => {
+    if (checkDebounceTimerRef.current !== null) {
+      window.clearTimeout(checkDebounceTimerRef.current);
+      checkDebounceTimerRef.current = null;
+    }
+    submitCheckLockRef.current = false;
+    setIsCheckDebouncing(false);
     setDraggedTeacherId(null);
     setDragOverTreeId(null);
     setIsResultsOpen(false);
     setIsNewBest(false);
     scoredRoundRef.current = false;
     dispatch({ type: 'RESET_ROUND', roster: nextRoster });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (checkDebounceTimerRef.current !== null) {
+        window.clearTimeout(checkDebounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSubmitCheck = () => {
+    if (!canCheckMatches || submitCheckLockRef.current) return;
+    submitCheckLockRef.current = true;
+    setIsCheckDebouncing(true);
+    dispatch({ type: 'SUBMIT_CHECK' });
+    if (checkDebounceTimerRef.current !== null) {
+      window.clearTimeout(checkDebounceTimerRef.current);
+    }
+    checkDebounceTimerRef.current = window.setTimeout(() => {
+      submitCheckLockRef.current = false;
+      setIsCheckDebouncing(false);
+      checkDebounceTimerRef.current = null;
+    }, 450);
   };
 
   const handleSelectTeacher = (teacherId: string) => {
@@ -507,7 +553,7 @@ export default function App() {
             <button
               type="button"
               data-testid="check-matches-btn"
-              onClick={() => dispatch({ type: 'SUBMIT_CHECK' })}
+              onClick={handleSubmitCheck}
               disabled={!canCheckMatches}
               className={`px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap self-start sm:self-auto ${
                 canCheckMatches
@@ -515,7 +561,7 @@ export default function App() {
                   : 'bg-[#1D181B] text-neutral-400 border border-white/10 cursor-not-allowed'
               }`}
             >
-              {isResolvingBounce ? (
+              {isResolvingBounce || isCheckDebouncing ? (
                 <span>Checking matches...</span>
               ) : (
                 <>
@@ -594,7 +640,9 @@ export default function App() {
               No Pairs Ready Yet
             </h2>
             <p className="text-sm text-neutral-300">
-              Select Edit Roster in the footer below to add teacher and Christmas tree pairs.
+              {showAdminTrigger
+                ? 'Select Edit Roster in the footer below to add teacher and Christmas tree pairs.'
+                : 'Check back soon once the Ceroc host publishes this season’s festive lineup!'}
             </p>
           </section>
         ) : (
@@ -703,14 +751,16 @@ export default function App() {
               No accounts or personal data are collected or stored on any server, and no ad or tracking cookies are used.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenHostControls}
-            data-testid="edit-roster-trigger"
-            className="min-h-[36px] px-2.5 self-start sm:self-center text-xs font-medium text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {isHostUnlocked ? 'Edit Roster (unlocked)' : 'Edit Roster'}
-          </button>
+          {showAdminTrigger && (
+            <button
+              type="button"
+              onClick={handleOpenHostControls}
+              data-testid="edit-roster-trigger"
+              className="min-h-[36px] px-2.5 self-start sm:self-center text-xs font-medium text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {isHostUnlocked ? 'Edit Roster (unlocked)' : 'Edit Roster'}
+            </button>
+          )}
         </div>
       </footer>
 
@@ -742,8 +792,9 @@ export default function App() {
             </p>
             <button
               type="button"
-              onClick={() => dispatch({ type: 'SUBMIT_CHECK' })}
-              className="px-4 py-2 min-h-[40px] rounded-lg bg-[#F87B03] hover:bg-[#FFA956] text-xs font-bold text-black shrink-0 cursor-pointer"
+              onClick={handleSubmitCheck}
+              disabled={!canCheckMatches}
+              className="px-4 py-2 min-h-[40px] rounded-lg bg-[#F87B03] hover:bg-[#FFA956] disabled:opacity-60 text-xs font-bold text-black shrink-0 cursor-pointer"
             >
               Check My Matches
             </button>

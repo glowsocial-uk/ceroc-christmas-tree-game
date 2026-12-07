@@ -58,11 +58,14 @@ export function HostPasscodeModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="host-gate-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 overflow-y-auto overscroll-contain"
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm rounded-2xl bg-[#141418] border border-white/15 p-5 space-y-4"
+        className="w-full max-w-sm max-h-[88vh] supports-[height:100dvh]:max-h-[88dvh] overflow-y-auto overscroll-contain rounded-2xl bg-[#141418] border border-white/15 p-5 space-y-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
