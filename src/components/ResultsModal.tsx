@@ -1,25 +1,33 @@
-import { Check, Eye, RotateCcw, Share2, Trophy, X } from 'lucide-react';
+import { ArrowRight, Check, Eye, RotateCcw, Share2, Trophy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { PersonalBests, RoundState } from '../game/types';
-import { buildShareSummary, PUBLIC_GAME_URL } from '../utils/shareScore';
+import { GameEditionId, PersonalBests, RoundState } from '../game/types';
+import {
+  buildShareSummary,
+  formatEditionDisplayLabel,
+  PUBLIC_GAME_URL,
+} from '../utils/shareScore';
 import { SparkleBurst } from './AmbientBackdrop';
 
 interface ResultsModalProps {
   isOpen: boolean;
+  edition: GameEditionId;
   round: RoundState;
   personalBests: PersonalBests;
   isNewBest: boolean;
   onClose: () => void;
   onPlayAgain: () => void;
+  onSwitchEdition: (nextEdition: GameEditionId) => void;
 }
 
 export function ResultsModal({
   isOpen,
+  edition,
   round,
   personalBests,
   isNewBest,
   onClose,
   onPlayAgain,
+  onSwitchEdition,
 }: ResultsModalProps) {
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
@@ -57,11 +65,13 @@ export function ResultsModal({
   if (!isOpen) return null;
 
   const shareUrl =
-    typeof window !== 'undefined' && window.location.hostname.endsWith('github.io')
+    typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
       : PUBLIC_GAME_URL;
 
-  const summary = buildShareSummary(round, shareUrl);
+  const summary = buildShareSummary(round, shareUrl, edition);
+  const otherEdition: GameEditionId = edition === 'round2' ? 'round1' : 'round2';
+  const otherEditionLabel = formatEditionDisplayLabel(otherEdition);
 
   const structuredRows: Array<Array<'locked' | 'missed'>> =
     round.roundHistory.length > 0
@@ -97,7 +107,7 @@ export function ResultsModal({
       if (canNativeShare) {
         try {
           await navigator.share({
-            title: 'Match The Teacher To Their Christmas Tree',
+            title: `Match The Teacher To Their Christmas Tree (${summary.editionLabel})`,
             text: summary.shareText,
           });
           setShareToast('Score ready to share!');
@@ -173,17 +183,17 @@ export function ResultsModal({
         {/* Pinned Top Header */}
         <div
           data-testid="results-modal-header"
-          className="relative z-10 shrink-0 flex items-start justify-between gap-3 px-4 sm:px-6 pt-4 pb-3 border-b border-white/10 bg-[#171215]"
+          className="relative z-10 shrink-0 flex items-start justify-between gap-2.5 px-4 sm:px-6 pt-3.5 pb-3 border-b border-white/10 bg-[#171215]"
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-1">
-              <p className="inline-flex items-center gap-1 min-[375px]:gap-1.5 text-[10px] min-[375px]:text-[11px] font-bold uppercase tracking-[0.08em] min-[375px]:tracking-[0.12em] text-[#FFD180] whitespace-nowrap">
+              <p className="inline-flex items-center gap-1 min-[375px]:gap-1.5 text-[9.5px] min-[375px]:text-[11px] font-bold uppercase tracking-[0.06em] min-[375px]:tracking-[0.11em] text-[#FFD180] whitespace-nowrap">
                 <span aria-hidden="true" className="text-[#D6336C]">✦</span>
-                Merry Ceroc Christmas
+                Ceroc Christmas · {summary.editionLabel}
                 <span aria-hidden="true" className="text-[#F87B03]">✦</span>
               </p>
               {isNewBest && (
-                <p className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[#FFA956]">
+                <p className="inline-flex items-center gap-1 text-[10px] min-[375px]:text-[11px] font-bold uppercase tracking-wider text-[#FFA956]">
                   <Trophy className="w-3.5 h-3.5 text-[#F87B03]" aria-hidden="true" />
                   New best
                 </p>
@@ -211,18 +221,18 @@ export function ResultsModal({
         {/* Scrollable Middle Body */}
         <div
           data-testid="results-modal-body"
-          className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] px-4 sm:px-6 py-4 space-y-4"
+          className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] px-4 sm:px-6 py-3.5 space-y-3.5"
         >
           <p className="text-xs sm:text-sm text-neutral-200 leading-relaxed">
             {summary.isFirstTry
-              ? 'First-Try Showstopper! Every Ceroc teacher paired cleanly to their Christmas tree in 1 round.'
-              : `Festive freestyle complete! You locked in all ${summary.total} pairs in ${summary.roundsTaken} rounds. Merry Christmas from Ceroc!`}
+              ? `${summary.editionLabel} First-Try Showstopper! Every Ceroc teacher paired cleanly to their Christmas tree in 1 round.`
+              : `${summary.editionLabel} complete! You locked in all ${summary.total} pairs in ${summary.roundsTaken} rounds. Merry Christmas from Ceroc!`}
           </p>
 
           {/* Spoiler-Free Multi-Round Wordle-Style Score Card */}
-          <div className="rounded-xl bg-[#100D10] border border-[rgba(255,215,160,0.16)] px-2.5 py-3.5 sm:p-4 space-y-2.5 text-center">
+          <div className="rounded-xl bg-[#100D10] border border-[rgba(255,215,160,0.16)] px-2.5 py-3 sm:p-4 space-y-2 text-center">
             <div className="text-xs font-semibold uppercase tracking-wider text-[#FFD180]">
-              Spoiler-Free Score Card
+              {summary.editionLabel} Score Card
             </div>
             <div
               data-testid="share-emoji-grid"
@@ -264,7 +274,7 @@ export function ResultsModal({
             </div>
           </div>
 
-          {/* Device Personal Bests (local-only, zero PII) */}
+          {/* Device Personal Bests (local-only, scoped per edition, zero PII) */}
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-lg bg-[#1F181B] border border-white/5 px-1.5 min-[375px]:px-2 py-2.5 min-w-0">
               <div className="text-[9px] min-[375px]:text-[10px] sm:text-[11px] font-semibold uppercase tracking-normal min-[375px]:tracking-wide text-neutral-400 leading-tight">
@@ -296,7 +306,7 @@ export function ResultsModal({
         {/* Pinned Bottom Action Footer */}
         <div
           data-testid="results-modal-footer"
-          className="relative z-10 shrink-0 px-4 sm:px-6 pt-3 pb-4 border-t border-white/10 bg-[#140F12] space-y-2.5"
+          className="relative z-10 shrink-0 px-4 sm:px-6 pt-3 pb-3.5 border-t border-white/10 bg-[#140F12] space-y-2"
         >
           <button
             ref={shareButtonRef}
@@ -304,7 +314,7 @@ export function ResultsModal({
             onClick={handleShare}
             disabled={isSharing}
             data-testid="share-score-button"
-            className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#D6336C] hover:bg-[#b82759] disabled:opacity-60 disabled:cursor-wait text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full min-h-[44px] px-5 py-2 rounded-xl bg-[#D6336C] hover:bg-[#b82759] disabled:opacity-60 disabled:cursor-wait text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Share2 className="w-4 h-4" aria-hidden="true" />
             {isSharing ? 'Sharing…' : 'Share score'}
@@ -334,12 +344,12 @@ export function ResultsModal({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onClose}
               data-testid="view-board-button"
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs sm:text-sm font-semibold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs sm:text-sm font-semibold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Eye className="w-4 h-4" aria-hidden="true" />
               View board
@@ -349,12 +359,22 @@ export function ResultsModal({
               onClick={onPlayAgain}
               data-start="true"
               data-testid="play-again-modal-button"
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#F87B03] hover:bg-[#FFA956] text-xs sm:text-sm font-bold text-black inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-[#F87B03] hover:bg-[#FFA956] text-xs sm:text-sm font-bold text-black inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
               Play again
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => onSwitchEdition(otherEdition)}
+            data-testid="switch-edition-modal-button"
+            className="w-full min-h-[40px] px-4 py-1.5 rounded-xl bg-[#1E171B] hover:bg-[#291F24] border border-[#FFD180]/30 text-xs sm:text-sm font-semibold text-[#FFD180] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <span>Play {otherEditionLabel}</span>
+            <ArrowRight className="w-3.5 h-3.5 text-[#F87B03]" aria-hidden="true" />
+          </button>
         </div>
       </div>
     </div>

@@ -1,3 +1,5 @@
+export type GameEditionId = 'round1' | 'round2';
+
 export interface TeacherEntry {
   id: string;
   name: string;
@@ -17,6 +19,13 @@ export interface RosterConfig {
   trees: TreeEntry[];
   badgeLogoUrl: string;
   seasonTitle?: string;
+}
+
+export interface MultiRoundGameConfig {
+  defaultRound: GameEditionId;
+  seasonTitle: string;
+  badgeLogoUrl: string;
+  rounds: Record<GameEditionId, RosterConfig>;
 }
 
 export interface WrongBounceEntry {

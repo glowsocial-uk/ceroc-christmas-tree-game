@@ -4,6 +4,9 @@ import {
   sanitizePlainText,
 } from '../utils/assetPaths';
 import {
+  CheckFeedbackSummary,
+  GameEditionId,
+  MultiRoundGameConfig,
   RoundAttemptRecord,
   RosterConfig,
   RoundState,
@@ -253,36 +256,187 @@ export function parseRosterImport(
   };
 }
 
-export interface PublishedGameDataShape {
-  version?: number;
+export interface PublishedPairShape {
+  id?: string;
+  teacherId?: string;
+  teacherName?: string;
+  name?: string;
+  teacherPhotoUrl?: string;
+  teacherPhoto?: string;
+  photoUrl?: string;
+  treeId?: string;
+  treeLabel?: string;
+  label?: string;
+  treePhotoUrl?: string;
+  treePhoto?: string;
+  assignedTreeId?: string;
+  funFact?: string;
+}
+
+export interface PublishedTreesTeachersRoundShape {
   seasonTitle?: string;
   badgeLogoUrl?: string;
-  trees: Array<{
+  trees?: Array<{
     id: string;
     label: string;
     photoUrl: string;
   }>;
-  teachers: Array<{
+  teachers?: Array<{
     id: string;
     name: string;
     photoUrl: string;
     assignedTreeId: string;
     funFact?: string;
   }>;
+  pairs?: PublishedPairShape[];
 }
 
-export function buildRosterFromPublishedData(
-  data: PublishedGameDataShape,
+export type PublishedRoundInput = PublishedPairShape[] | PublishedTreesTeachersRoundShape;
+
+export interface PublishedGameDataV2Shape {
+  version: 2;
+  defaultRound?: GameEditionId;
+  seasonTitle?: string;
+  badgeLogoUrl?: string;
+  rounds?: {
+    round1?: PublishedRoundInput;
+    round2?: PublishedRoundInput;
+  };
+}
+
+export type PublishedGameDataShape =
+  | PublishedPairShape[]
+  | PublishedTreesTeachersRoundShape
+  | PublishedGameDataV2Shape;
+
+function parsePairsArrayToRoster(
+  pairs: PublishedPairShape[],
+  idPrefix: string,
+  seasonTitle: string,
+  badgeLogoUrl: string,
   bundledImagesByFilename?: Record<string, string>,
 ): RosterConfig {
-  const trees: TreeEntry[] = (data.trees || []).map((tree, idx) => ({
-    id: tree.id?.trim() || `tree-${idx + 1}`,
+  const trees: TreeEntry[] = [];
+  const teachers: TeacherEntry[] = [];
+  const usedTreeIds = new Set<string>();
+
+  pairs.forEach((raw, idx) => {
+    if (!raw || typeof raw !== 'object') return;
+    let treeId =
+      (typeof raw.treeId === 'string' && raw.treeId.trim()) ||
+      (typeof raw.assignedTreeId === 'string' && raw.assignedTreeId.trim()) ||
+      `${idPrefix}tree-${idx + 1}`;
+    if (usedTreeIds.has(treeId)) {
+      treeId = `${treeId}-${idx + 1}`;
+    }
+    usedTreeIds.add(treeId);
+
+    const teacherId =
+      (typeof raw.teacherId === 'string' && raw.teacherId.trim()) ||
+      (typeof raw.id === 'string' && raw.id.trim()) ||
+      `${idPrefix}teacher-${idx + 1}`;
+
+    const treeLabelRaw =
+      typeof raw.treeLabel === 'string'
+        ? raw.treeLabel
+        : typeof raw.label === 'string'
+          ? raw.label
+          : '';
+    const teacherNameRaw =
+      typeof raw.teacherName === 'string'
+        ? raw.teacherName
+        : typeof raw.name === 'string'
+          ? raw.name
+          : '';
+    const treePhotoRaw =
+      typeof raw.treePhotoUrl === 'string'
+        ? raw.treePhotoUrl
+        : typeof raw.treePhoto === 'string'
+          ? raw.treePhoto
+          : '';
+    const teacherPhotoRaw =
+      typeof raw.teacherPhotoUrl === 'string'
+        ? raw.teacherPhotoUrl
+        : typeof raw.teacherPhoto === 'string'
+          ? raw.teacherPhoto
+          : typeof raw.photoUrl === 'string'
+            ? raw.photoUrl
+            : '';
+
+    trees.push({
+      id: treeId,
+      label: sanitizePlainText(treeLabelRaw) || `Tree ${idx + 1}`,
+      photoUrl: normalizeAssetPath(treePhotoRaw, bundledImagesByFilename),
+    });
+
+    const cleanFact = typeof raw.funFact === 'string' ? sanitizePlainText(raw.funFact) : '';
+    teachers.push({
+      id: teacherId,
+      name: sanitizePlainText(teacherNameRaw) || `Teacher ${idx + 1}`,
+      photoUrl: normalizeAssetPath(teacherPhotoRaw, bundledImagesByFilename),
+      assignedTreeId: treeId,
+      ...(cleanFact ? { funFact: cleanFact } : {}),
+    });
+  });
+
+  return {
+    teachers,
+    trees,
+    badgeLogoUrl,
+    seasonTitle,
+  };
+}
+
+function parseSingleRoundInput(
+  input: PublishedRoundInput | undefined,
+  idPrefix: string,
+  fallbackSeasonTitle: string,
+  fallbackBadgeUrl: string,
+  bundledImagesByFilename?: Record<string, string>,
+): RosterConfig {
+  if (!input) {
+    return {
+      teachers: [],
+      trees: [],
+      badgeLogoUrl: fallbackBadgeUrl,
+      seasonTitle: fallbackSeasonTitle,
+    };
+  }
+
+  if (Array.isArray(input)) {
+    return parsePairsArrayToRoster(
+      input,
+      idPrefix,
+      fallbackSeasonTitle,
+      fallbackBadgeUrl,
+      bundledImagesByFilename,
+    );
+  }
+
+  const seasonTitle =
+    sanitizePlainText(input.seasonTitle || '') || fallbackSeasonTitle;
+  const badgeLogoUrl =
+    normalizeAssetPath(input.badgeLogoUrl || '', bundledImagesByFilename) ||
+    fallbackBadgeUrl;
+
+  if (Array.isArray(input.pairs) && (!input.teachers || input.teachers.length === 0)) {
+    return parsePairsArrayToRoster(
+      input.pairs,
+      idPrefix,
+      seasonTitle,
+      badgeLogoUrl,
+      bundledImagesByFilename,
+    );
+  }
+
+  const trees: TreeEntry[] = (input.trees || []).map((tree, idx) => ({
+    id: tree.id?.trim() || `${idPrefix}tree-${idx + 1}`,
     label: sanitizePlainText(tree.label || '') || `Tree ${idx + 1}`,
     photoUrl: normalizeAssetPath(tree.photoUrl || '', bundledImagesByFilename),
   }));
 
-  const teachers: TeacherEntry[] = (data.teachers || []).map((teacher, idx) => ({
-    id: teacher.id?.trim() || `teacher-${idx + 1}`,
+  const teachers: TeacherEntry[] = (input.teachers || []).map((teacher, idx) => ({
+    id: teacher.id?.trim() || `${idPrefix}teacher-${idx + 1}`,
     name: sanitizePlainText(teacher.name || '') || `Teacher ${idx + 1}`,
     photoUrl: normalizeAssetPath(teacher.photoUrl || '', bundledImagesByFilename),
     assignedTreeId: teacher.assignedTreeId?.trim() || trees[idx]?.id || '',
@@ -292,11 +446,355 @@ export function buildRosterFromPublishedData(
   return {
     teachers,
     trees,
-    badgeLogoUrl:
-      normalizeAssetPath(data.badgeLogoUrl || '', bundledImagesByFilename) ||
-      DEFAULT_BADGE_LOGO_URL,
-    seasonTitle: sanitizePlainText(data.seasonTitle || '') || 'Ceroc Christmas Party Game',
+    badgeLogoUrl,
+    seasonTitle,
   };
+}
+
+const ROUND2_STARTER_SEEDS: Array<{
+  teacherName: string;
+  teacherAsset: string;
+  treeLabel: string;
+  treeAsset: string;
+  funFact: string;
+}> = [
+  {
+    teacherName: 'Round 2 Teacher 1',
+    teacherAsset: 'src/assets/images/teacher_1.jpg',
+    treeLabel: 'Tree 1',
+    treeAsset: 'src/assets/images/tree_1.jpg',
+    funFact: 'Warm champagne fairy lights ready for your live Round 2 caption.',
+  },
+  {
+    teacherName: 'Round 2 Teacher 2',
+    teacherAsset: 'src/assets/images/teacher_2.jpg',
+    treeLabel: 'Tree 2',
+    treeAsset: 'src/assets/images/tree_2.jpg',
+    funFact: 'Sparkling freestyle baubles — replace via Admin to go live.',
+  },
+  {
+    teacherName: 'Round 2 Teacher 3',
+    teacherAsset: 'src/assets/images/teacher_3.jpg',
+    treeLabel: 'Tree 3',
+    treeAsset: 'src/assets/images/tree_3.jpg',
+    funFact: 'Classic pine needles with golden ribbons and star topper.',
+  },
+  {
+    teacherName: 'Round 2 Teacher 4',
+    teacherAsset: 'src/assets/images/teacher_4.jpg',
+    treeLabel: 'Tree 4',
+    treeAsset: 'src/assets/images/tree_4.jpg',
+    funFact: 'Midnight shimmer ornaments and crisp white fairy lights.',
+  },
+  {
+    teacherName: 'Round 2 Teacher 5',
+    teacherAsset: 'src/assets/images/teacher_5.jpg',
+    treeLabel: 'Tree 5',
+    treeAsset: 'src/assets/images/tree_5.jpg',
+    funFact: 'Festive red and champagne gold highlights top to toe.',
+  },
+  {
+    teacherName: 'Round 2 Teacher 6',
+    teacherAsset: 'src/assets/images/teacher_6.jpg',
+    treeLabel: 'Tree 6',
+    treeAsset: 'src/assets/images/tree_6.jpg',
+    funFact: 'Packed with cheerful party ornaments and warm glow.',
+  },
+];
+
+export function buildRound2StarterRoster(
+  bundledImagesByFilename?: Record<string, string>,
+  seasonTitle: string = 'Ceroc Christmas Party Game',
+  badgeLogoUrl: string = DEFAULT_BADGE_LOGO_URL,
+): RosterConfig {
+  const trees: TreeEntry[] = ROUND2_STARTER_SEEDS.map((seed, idx) => ({
+    id: `r2-tree-${idx + 1}`,
+    label: seed.treeLabel,
+    photoUrl: normalizeAssetPath(seed.treeAsset, bundledImagesByFilename),
+  }));
+
+  const teachers: TeacherEntry[] = ROUND2_STARTER_SEEDS.map((seed, idx) => ({
+    id: `r2-teacher-${idx + 1}`,
+    name: seed.teacherName,
+    photoUrl: normalizeAssetPath(seed.teacherAsset, bundledImagesByFilename),
+    assignedTreeId: `r2-tree-${idx + 1}`,
+    funFact: seed.funFact,
+  }));
+
+  return {
+    teachers,
+    trees,
+    badgeLogoUrl,
+    seasonTitle,
+  };
+}
+
+export function buildRosterFromPublishedData(
+  data: PublishedGameDataShape,
+  bundledImagesByFilename?: Record<string, string>,
+): RosterConfig {
+  if (!Array.isArray(data) && 'rounds' in data && data.rounds) {
+    const config = buildMultiRoundConfigFromPublishedData(data, bundledImagesByFilename);
+    return config.rounds[config.defaultRound];
+  }
+
+  return parseSingleRoundInput(
+    data as PublishedRoundInput,
+    '',
+    'Ceroc Christmas Party Game',
+    DEFAULT_BADGE_LOGO_URL,
+    bundledImagesByFilename,
+  );
+}
+
+export function buildMultiRoundConfigFromPublishedData(
+  data: PublishedGameDataShape,
+  bundledImagesByFilename?: Record<string, string>,
+): MultiRoundGameConfig {
+  const isObj = Boolean(data && typeof data === 'object' && !Array.isArray(data));
+  const rawSeasonTitle =
+    isObj && 'seasonTitle' in data && typeof data.seasonTitle === 'string'
+      ? sanitizePlainText(data.seasonTitle)
+      : '';
+  const seasonTitle = rawSeasonTitle || 'Ceroc Christmas Party Game';
+
+  const rawBadge =
+    isObj && 'badgeLogoUrl' in data && typeof data.badgeLogoUrl === 'string'
+      ? data.badgeLogoUrl
+      : '';
+  const badgeLogoUrl =
+    normalizeAssetPath(rawBadge, bundledImagesByFilename) || DEFAULT_BADGE_LOGO_URL;
+
+  const isV2 = isObj && 'rounds' in data && Boolean((data as PublishedGameDataV2Shape).rounds);
+
+  let round1Roster: RosterConfig;
+  let round2Roster: RosterConfig;
+  let defaultRound: GameEditionId = 'round2';
+
+  if (isV2) {
+    const v2 = data as PublishedGameDataV2Shape;
+    if (v2.defaultRound === 'round1' || v2.defaultRound === 'round2') {
+      defaultRound = v2.defaultRound;
+    }
+
+    round1Roster = parseSingleRoundInput(
+      v2.rounds?.round1,
+      'r1-',
+      seasonTitle,
+      badgeLogoUrl,
+      bundledImagesByFilename,
+    );
+    const parsedRound2 = parseSingleRoundInput(
+      v2.rounds?.round2,
+      'r2-',
+      seasonTitle,
+      badgeLogoUrl,
+      bundledImagesByFilename,
+    );
+    round2Roster =
+      parsedRound2.teachers.length > 0
+        ? parsedRound2
+        : buildRound2StarterRoster(bundledImagesByFilename, seasonTitle, badgeLogoUrl);
+  } else {
+    // Backwards-compatible v1 format: existing single-round data automatically becomes Round 1
+    round1Roster = parseSingleRoundInput(
+      data as PublishedRoundInput,
+      '',
+      seasonTitle,
+      badgeLogoUrl,
+      bundledImagesByFilename,
+    );
+    round2Roster = buildRound2StarterRoster(
+      bundledImagesByFilename,
+      seasonTitle,
+      badgeLogoUrl,
+    );
+  }
+
+  return {
+    defaultRound,
+    seasonTitle,
+    badgeLogoUrl,
+    rounds: {
+      round1: round1Roster,
+      round2: round2Roster,
+    },
+  };
+}
+
+const BOARD_PROGRESS_KEY_PREFIX = 'ceroc_christmas_tree_board';
+
+export function getBoardProgressStorageKey(edition: GameEditionId): string {
+  return `${BOARD_PROGRESS_KEY_PREFIX}_${edition}_v1`;
+}
+
+interface PersistedRoundProgress {
+  shuffledTeacherIds: string[];
+  shuffledTreeIds: string[];
+  lockedMatches: Record<string, string>;
+  draftPlacements: Record<string, string>;
+  roundAttempts: number;
+  roundHistory: RoundAttemptRecord[];
+  lastCheckSummary: CheckFeedbackSummary | null;
+  isComplete: boolean;
+}
+
+export function loadSavedRoundProgress(
+  edition: GameEditionId,
+  roster: RosterConfig,
+  storage?: Pick<Storage, 'getItem'>,
+): RoundState {
+  const fallback = createInitialRoundState(roster);
+  const targetStorage =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!targetStorage || roster.teachers.length === 0) return fallback;
+
+  try {
+    const raw = targetStorage.getItem(getBoardProgressStorageKey(edition));
+    if (!raw) return fallback;
+
+    const parsed = JSON.parse(raw) as Partial<PersistedRoundProgress>;
+    if (
+      !Array.isArray(parsed.shuffledTeacherIds) ||
+      !Array.isArray(parsed.shuffledTreeIds)
+    ) {
+      return fallback;
+    }
+
+    const activeTreeIds = new Set(roster.teachers.map((t) => t.assignedTreeId));
+    const activeTrees = roster.trees.filter((tr) => activeTreeIds.has(tr.id));
+
+    if (
+      parsed.shuffledTeacherIds.length !== roster.teachers.length ||
+      parsed.shuffledTreeIds.length !== activeTrees.length
+    ) {
+      return fallback;
+    }
+
+    const teacherById = new Map(roster.teachers.map((t) => [t.id, t]));
+    const treeById = new Map(activeTrees.map((tr) => [tr.id, tr]));
+
+    const shuffledTeachers: TeacherEntry[] = [];
+    const seenTeachers = new Set<string>();
+    for (const id of parsed.shuffledTeacherIds) {
+      const teacher = teacherById.get(id);
+      if (!teacher || seenTeachers.has(id)) return fallback;
+      seenTeachers.add(id);
+      shuffledTeachers.push(teacher);
+    }
+
+    const shuffledTrees: TreeEntry[] = [];
+    const seenTrees = new Set<string>();
+    for (const id of parsed.shuffledTreeIds) {
+      const tree = treeById.get(id);
+      if (!tree || seenTrees.has(id)) return fallback;
+      seenTrees.add(id);
+      shuffledTrees.push(tree);
+    }
+
+    const lockedMatches: Record<string, string> = {};
+    const usedTeacherIds = new Set<string>();
+    if (parsed.lockedMatches && typeof parsed.lockedMatches === 'object') {
+      for (const [treeId, teacherId] of Object.entries(parsed.lockedMatches)) {
+        if (
+          typeof teacherId === 'string' &&
+          treeById.has(treeId) &&
+          teacherById.has(teacherId) &&
+          !usedTeacherIds.has(teacherId)
+        ) {
+          lockedMatches[treeId] = teacherId;
+          usedTeacherIds.add(teacherId);
+        }
+      }
+    }
+
+    const draftPlacements: Record<string, string> = {};
+    if (parsed.draftPlacements && typeof parsed.draftPlacements === 'object') {
+      for (const [treeId, teacherId] of Object.entries(parsed.draftPlacements)) {
+        if (
+          typeof teacherId === 'string' &&
+          treeById.has(treeId) &&
+          teacherById.has(teacherId) &&
+          !lockedMatches[treeId] &&
+          !usedTeacherIds.has(teacherId)
+        ) {
+          draftPlacements[treeId] = teacherId;
+          usedTeacherIds.add(teacherId);
+        }
+      }
+    }
+
+    const roundHistory = Array.isArray(parsed.roundHistory)
+      ? parsed.roundHistory.filter(
+          (entry): entry is RoundAttemptRecord =>
+            Boolean(entry && typeof entry === 'object' && Array.isArray(entry.statuses)),
+        )
+      : [];
+
+    const roundAttempts =
+      typeof parsed.roundAttempts === 'number' && parsed.roundAttempts >= 0
+        ? parsed.roundAttempts
+        : roundHistory.length;
+
+    const totalPairs = shuffledTeachers.length;
+    const isComplete =
+      Boolean(parsed.isComplete) && Object.keys(lockedMatches).length === totalPairs;
+
+    return {
+      shuffledTeachers,
+      shuffledTrees,
+      selectedTeacherId: null,
+      lockedMatches,
+      draftPlacements: isComplete ? {} : draftPlacements,
+      bouncingWrongTrees: {},
+      roundAttempts,
+      roundHistory,
+      lastCheckSummary:
+        parsed.lastCheckSummary && typeof parsed.lastCheckSummary === 'object'
+          ? parsed.lastCheckSummary
+          : null,
+      isComplete,
+      lastOutcome: 'none',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveRoundProgress(
+  edition: GameEditionId,
+  round: RoundState,
+  storage?: Pick<Storage, 'setItem'>,
+): void {
+  const targetStorage =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!targetStorage) return;
+
+  try {
+    // Strip transient bouncing guesses back into clean draft placements if saving mid-bounce
+    const cleanedDraft: Record<string, string> = { ...round.draftPlacements };
+    for (const treeId of Object.keys(round.bouncingWrongTrees)) {
+      delete cleanedDraft[treeId];
+    }
+
+    const payload: PersistedRoundProgress = {
+      shuffledTeacherIds: round.shuffledTeachers.map((t) => t.id),
+      shuffledTreeIds: round.shuffledTrees.map((tr) => tr.id),
+      lockedMatches: round.lockedMatches,
+      draftPlacements: cleanedDraft,
+      roundAttempts: round.roundAttempts,
+      roundHistory: round.roundHistory,
+      lastCheckSummary: round.lastCheckSummary,
+      isComplete: round.isComplete,
+    };
+
+    targetStorage.setItem(
+      getBoardProgressStorageKey(edition),
+      JSON.stringify(payload),
+    );
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
 }
 
 export type RoundAction =

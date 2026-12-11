@@ -1,7 +1,16 @@
-import { Check, RotateCcw, Share2, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import {
+  Check,
+  RotateCcw,
+  Share2,
+  SlidersHorizontal,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useMemo,
   useReducer,
@@ -27,15 +36,34 @@ const ManageTeachersModal = lazy(() =>
     default: m.ManageTeachersModal,
   })),
 );
-import { createInitialRoundState, roundReducer } from './game/matchLogic';
-import { createDefaultRoster, DEFAULT_BADGE_LOGO_URL } from './game/sampleRoster';
-import { PersonalBests, RosterConfig, TeacherEntry } from './game/types';
 import {
-  isAdminTriggerVisibleFromUrl,
+  createInitialRoundState,
+  loadSavedRoundProgress,
+  roundReducer,
+  saveRoundProgress,
+  type RoundAction,
+} from './game/matchLogic';
+import {
+  createDefaultMultiRoundConfig,
+  DEFAULT_BADGE_LOGO_URL,
+} from './game/sampleRoster';
+import {
+  GameEditionId,
+  MultiRoundGameConfig,
+  PersonalBests,
+  RosterConfig,
+  RoundState,
+  TeacherEntry,
+} from './game/types';
+import {
+  loadHostSessionUnlocked,
+  resolveEditionFromUrl,
+  saveHostSessionUnlocked,
   shouldOpenHostGateFromUrl,
 } from './utils/hostGate';
 import {
   computeNextPersonalBests,
+  formatEditionDisplayLabel,
   loadPersonalBests,
   savePersonalBests,
 } from './utils/shareScore';
@@ -43,12 +71,67 @@ import { playTone, triggerHaptic } from './utils/sound';
 
 const WRONG_BOUNCE_DURATION_MS = 900;
 
+interface MultiRoundAction {
+  edition: GameEditionId;
+  action: RoundAction;
+}
+
+function multiRoundReducer(
+  state: Record<GameEditionId, RoundState>,
+  payload: MultiRoundAction,
+): Record<GameEditionId, RoundState> {
+  const current = state[payload.edition];
+  const next = roundReducer(current, payload.action);
+  if (next === current) return state;
+  return {
+    ...state,
+    [payload.edition]: next,
+  };
+}
+
+function getEditionProgressSummary(roundState: RoundState): {
+  paired: number;
+  total: number;
+  isComplete: boolean;
+} {
+  const total = roundState.shuffledTeachers.length;
+  const locked = Object.keys(roundState.lockedMatches).length;
+  const draft = Object.keys(roundState.draftPlacements).length;
+  return {
+    paired: locked + draft,
+    total,
+    isComplete: roundState.isComplete,
+  };
+}
+
 export default function App() {
-  // All roster edits remain strictly ephemeral in client-side state for this
-  // active browser session; zero personal data is stored or tracked.
-  const [roster, setRoster] = useState<RosterConfig>(() => createDefaultRoster());
-  const [round, dispatch] = useReducer(roundReducer, roster, (initialRoster) =>
-    createInitialRoundState(initialRoster),
+  const [gameConfig, setGameConfig] = useState<MultiRoundGameConfig>(() =>
+    createDefaultMultiRoundConfig(),
+  );
+
+  const [activeEdition, setActiveEdition] = useState<GameEditionId>(() =>
+    typeof window !== 'undefined'
+      ? resolveEditionFromUrl(window.location.search, gameConfig.defaultRound)
+      : gameConfig.defaultRound,
+  );
+
+  const [roundsByEdition, dispatchMulti] = useReducer(
+    multiRoundReducer,
+    gameConfig,
+    (cfg) => ({
+      round1: loadSavedRoundProgress('round1', cfg.rounds.round1),
+      round2: loadSavedRoundProgress('round2', cfg.rounds.round2),
+    }),
+  );
+
+  const roster = gameConfig.rounds[activeEdition];
+  const round = roundsByEdition[activeEdition];
+
+  const dispatch = useCallback(
+    (action: RoundAction, editionOverride: GameEditionId = activeEdition) => {
+      dispatchMulti({ edition: editionOverride, action });
+    },
+    [activeEdition],
   );
 
   const [draggedTeacherId, setDraggedTeacherId] = useState<string | null>(null);
@@ -63,27 +146,62 @@ export default function App() {
   const [inspectedTreeId, setInspectedTreeId] = useState<string | null>(null);
   const lightboxOpenerRef = useRef<HTMLButtonElement | null>(null);
 
-  // Results & Share Modal + Local Device Personal Bests
+  // Results & Share Modal + Local Device Personal Bests (scoped per edition)
   const [isResultsOpen, setIsResultsOpen] = useState(false);
-  const [personalBests, setPersonalBests] = useState<PersonalBests>(() =>
-    loadPersonalBests(),
-  );
+  const [bestsByEdition, setBestsByEdition] = useState<
+    Record<GameEditionId, PersonalBests>
+  >(() => ({
+    round1: loadPersonalBests('round1'),
+    round2: loadPersonalBests('round2'),
+  }));
   const [isNewBest, setIsNewBest] = useState(false);
-  const scoredRoundRef = useRef(false);
+  const scoredEditionsRef = useRef<Record<GameEditionId, boolean>>({
+    round1: roundsByEdition.round1.isComplete,
+    round2: roundsByEdition.round2.isComplete,
+  });
 
-  // Discreet host gate state (UI convenience only; trigger hidden unless ?admin=1)
-  const [isHostUnlocked, setIsHostUnlocked] = useState(false);
-  const [isPasscodeOpen, setIsPasscodeOpen] = useState(() =>
-    typeof window !== 'undefined'
-      ? shouldOpenHostGateFromUrl(window.location.search, window.location.hash)
-      : false,
+  // Hidden URL-only Host / Admin gate (?admin=1, ?host=1, ?edit=roster, #admin, #host, #staff)
+  const [isHostUnlocked, setIsHostUnlocked] = useState<boolean>(() =>
+    loadHostSessionUnlocked(),
   );
-  const [isManageOpen, setIsManageOpen] = useState(false);
-  const showAdminTrigger =
-    isHostUnlocked ||
-    (typeof window !== 'undefined'
-      ? isAdminTriggerVisibleFromUrl(window.location.search)
-      : false);
+  const [isPasscodeOpen, setIsPasscodeOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const triggered = shouldOpenHostGateFromUrl(
+      window.location.search,
+      window.location.hash,
+    );
+    return triggered && !loadHostSessionUnlocked();
+  });
+  const [isManageOpen, setIsManageOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const triggered = shouldOpenHostGateFromUrl(
+      window.location.search,
+      window.location.hash,
+    );
+    return triggered && loadHostSessionUnlocked();
+  });
+
+  // Listen for hashchange so appending #admin / #host / #staff opens the prompt immediately
+  useEffect(() => {
+    const handleHashChange = () => {
+      if (shouldOpenHostGateFromUrl(window.location.search, window.location.hash)) {
+        if (loadHostSessionUnlocked() || isHostUnlocked) {
+          setIsHostUnlocked(true);
+          setIsManageOpen(true);
+        } else {
+          setIsPasscodeOpen(true);
+        }
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [isHostUnlocked]);
+
+  // Persist independent board progress per edition in localStorage (zero PII)
+  useEffect(() => {
+    saveRoundProgress('round1', roundsByEdition.round1);
+    saveRoundProgress('round2', roundsByEdition.round2);
+  }, [roundsByEdition]);
 
   // Double-tap submit guard for Check My Matches on slower mobile webviews
   const [isCheckDebouncing, setIsCheckDebouncing] = useState(false);
@@ -104,7 +222,8 @@ export default function App() {
 
   useEffect(() => {
     document.body.dataset.state = round.isComplete ? 'gameover' : 'playing';
-  }, [round.isComplete]);
+    document.body.dataset.edition = activeEdition;
+  }, [round.isComplete, activeEdition]);
 
   // Tactile haptics + gated Web Audio chime feedback on gameplay actions
   useEffect(() => {
@@ -122,27 +241,33 @@ export default function App() {
   // Bounce wrong guesses back to the unassigned tray after ~900ms while preserving locked matches
   useEffect(() => {
     if (!isResolvingBounce) return;
+    const bounceEdition = activeEdition;
     const timerId = window.setTimeout(() => {
-      dispatch({ type: 'CLEAR_BOUNCED_TREES' });
+      dispatchMulti({ edition: bounceEdition, action: { type: 'CLEAR_BOUNCED_TREES' } });
     }, WRONG_BOUNCE_DURATION_MS);
 
     return () => window.clearTimeout(timerId);
-  }, [isResolvingBounce]);
+  }, [isResolvingBounce, activeEdition]);
 
-  // Record personal bests & open ResultsModal cleanly after winning celebration settles
+  // Record per-edition personal bests & open ResultsModal cleanly after winning celebration settles
   useEffect(() => {
     if (!round.isComplete) {
-      scoredRoundRef.current = false;
+      scoredEditionsRef.current[activeEdition] = false;
       return;
     }
-    if (scoredRoundRef.current) return;
-    scoredRoundRef.current = true;
+    if (scoredEditionsRef.current[activeEdition]) return;
+    scoredEditionsRef.current[activeEdition] = true;
 
-    setPersonalBests((prev) => {
+    const completedEdition = activeEdition;
+    setBestsByEdition((prevMap) => {
+      const prev = prevMap[completedEdition];
       const { next, isNewBest: beaten } = computeNextPersonalBests(prev, round);
-      savePersonalBests(next);
+      savePersonalBests(next, completedEdition);
       setIsNewBest(beaten);
-      return next;
+      return {
+        ...prevMap,
+        [completedEdition]: next,
+      };
     });
 
     const timerId = window.setTimeout(() => {
@@ -150,7 +275,7 @@ export default function App() {
     }, 650);
 
     return () => window.clearTimeout(timerId);
-  }, [round]);
+  }, [round, activeEdition]);
 
   // Escape clears active teacher selection when no overlay dialog is open
   useEffect(() => {
@@ -165,7 +290,14 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [inspectedTreeId, isResultsOpen, isPasscodeOpen, isManageOpen, round.selectedTeacherId]);
+  }, [
+    inspectedTreeId,
+    isResultsOpen,
+    isPasscodeOpen,
+    isManageOpen,
+    round.selectedTeacherId,
+    dispatch,
+  ]);
 
   const lockedTeacherIds = useMemo(
     () => new Set(Object.values(round.lockedMatches)),
@@ -207,7 +339,10 @@ export default function App() {
     ? teachersById[round.selectedTeacherId]
     : undefined;
 
-  const startNewRound = (nextRoster: RosterConfig = roster) => {
+  const startNewRound = (
+    edition: GameEditionId = activeEdition,
+    nextRoster: RosterConfig = gameConfig.rounds[edition],
+  ) => {
     if (checkDebounceTimerRef.current !== null) {
       window.clearTimeout(checkDebounceTimerRef.current);
       checkDebounceTimerRef.current = null;
@@ -218,8 +353,43 @@ export default function App() {
     setDragOverTreeId(null);
     setIsResultsOpen(false);
     setIsNewBest(false);
-    scoredRoundRef.current = false;
-    dispatch({ type: 'RESET_ROUND', roster: nextRoster });
+    scoredEditionsRef.current[edition] = false;
+    dispatchMulti({ edition, action: { type: 'RESET_ROUND', roster: nextRoster } });
+  };
+
+  const handleSelectEdition = (nextEdition: GameEditionId) => {
+    if (nextEdition === activeEdition) {
+      setIsResultsOpen(false);
+      return;
+    }
+    if (Object.keys(roundsByEdition[activeEdition].bouncingWrongTrees).length > 0) {
+      dispatchMulti({
+        edition: activeEdition,
+        action: { type: 'CLEAR_BOUNCED_TREES' },
+      });
+    }
+    if (checkDebounceTimerRef.current !== null) {
+      window.clearTimeout(checkDebounceTimerRef.current);
+      checkDebounceTimerRef.current = null;
+    }
+    submitCheckLockRef.current = false;
+    setIsCheckDebouncing(false);
+    setDraggedTeacherId(null);
+    setDragOverTreeId(null);
+    setInspectedTreeId(null);
+    setIsResultsOpen(false);
+    setIsNewBest(false);
+    setActiveEdition(nextEdition);
+
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('round', nextEdition === 'round1' ? '1' : '2');
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // Ignore history errors in restricted environments
+      }
+    }
   };
 
   useEffect(() => {
@@ -326,29 +496,28 @@ export default function App() {
     }
   };
 
-  const handleSaveRoster = (nextRoster: RosterConfig) => {
-    setRoster(nextRoster);
-    startNewRound(nextRoster);
-  };
-
-  const handleOpenHostControls = () => {
-    if (isHostUnlocked) {
-      setIsManageOpen(true);
-    } else {
-      setIsPasscodeOpen(true);
-    }
+  const handleSaveGameConfig = (nextConfig: MultiRoundGameConfig) => {
+    setGameConfig(nextConfig);
+    startNewRound('round1', nextConfig.rounds.round1);
+    startNewRound('round2', nextConfig.rounds.round2);
   };
 
   const handlePasscodeUnlock = () => {
+    saveHostSessionUnlocked(true);
     setIsHostUnlocked(true);
     setIsPasscodeOpen(false);
     setIsManageOpen(true);
   };
 
   const handleLockHost = () => {
+    saveHostSessionUnlocked(false);
     setIsHostUnlocked(false);
     setIsManageOpen(false);
   };
+
+  const activeEditionLabel = formatEditionDisplayLabel(activeEdition);
+  const round2Summary = getEditionProgressSummary(roundsByEdition.round2);
+  const round1Summary = getEditionProgressSummary(roundsByEdition.round1);
 
   const progressText = round.isComplete
     ? `All ${totalPairs} of ${totalPairs} matched`
@@ -370,7 +539,7 @@ export default function App() {
 
   const liveAnnouncement = useMemo(() => {
     if (round.isComplete) {
-      return `All ${totalPairs} matched in ${round.roundAttempts} ${
+      return `${activeEditionLabel}: All ${totalPairs} matched in ${round.roundAttempts} ${
         round.roundAttempts === 1 ? 'round' : 'rounds'
       }.`;
     }
@@ -385,6 +554,7 @@ export default function App() {
     }
     return '';
   }, [
+    activeEditionLabel,
     round.isComplete,
     round.roundAttempts,
     round.lastOutcome,
@@ -412,6 +582,19 @@ export default function App() {
       <AmbientBackdrop />
       <Snowfall enabled={isSnowEnabled} />
 
+      {/* Unlocked Admin Floating Re-open Pill (100% invisible to regular players) */}
+      {isHostUnlocked && (
+        <button
+          type="button"
+          onClick={() => setIsManageOpen(true)}
+          data-testid="floating-admin-edit-btn"
+          className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-full bg-[#1C1218]/95 border border-[#F87B03]/70 text-xs font-bold text-[#FFD180] hover:bg-[#D6336C] hover:text-white hover:border-[#D6336C] shadow-[0_6px_22px_rgba(0,0,0,0.65)] transition-colors cursor-pointer"
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+          Admin: Edit Rounds
+        </button>
+      )}
+
       {/* Screen-reader live match feedback */}
       <div aria-live="polite" className="sr-only">
         {liveAnnouncement}
@@ -426,7 +609,7 @@ export default function App() {
             {/* Official Ceroc logo kept untouched with generous breathing room */}
             <div className="h-12 sm:h-14 w-auto px-0.5 shrink-0 flex items-center justify-center">
               <ResilientImage
-                src={roster.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL}
+                src={gameConfig.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL}
                 alt="Ceroc logo"
                 fallbackLabel="Ceroc"
                 width={625}
@@ -485,7 +668,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => startNewRound(roster)}
+              onClick={() => startNewRound(activeEdition, roster)}
               className="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-lg bg-white text-black hover:bg-[#FFD180] text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shadow-[0_0_18px_rgba(255,209,128,0.18)]"
             >
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
@@ -503,6 +686,83 @@ export default function App() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 sm:pb-8 space-y-5">
+        {/* Edition Selector Tabs (Round 2 default left with NEW badge + Round 1 right) */}
+        <nav aria-label="Game editions" className="flex items-center justify-center sm:justify-start">
+          <div
+            role="tablist"
+            aria-label="Choose game round"
+            data-testid="edition-switcher"
+            className="w-full sm:w-auto inline-grid grid-cols-2 sm:inline-flex items-center gap-1.5 p-1.5 rounded-xl bg-[#141013] border border-[rgba(255,215,160,0.22)] shadow-[0_6px_26px_rgba(0,0,0,0.45)]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeEdition === 'round2'}
+              data-testid="edition-tab-round2"
+              onClick={() => handleSelectEdition('round2')}
+              className={`min-h-[42px] px-3.5 sm:px-5 py-2 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                activeEdition === 'round2'
+                  ? 'bg-gradient-to-r from-[#D6336C] to-[#b82759] text-white shadow-[0_0_20px_rgba(214,51,108,0.45)]'
+                  : 'text-neutral-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <span>Round 2</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider leading-none ${
+                  activeEdition === 'round2'
+                    ? 'bg-[#FFD180] text-black'
+                    : 'bg-[#D6336C]/85 text-white'
+                }`}
+              >
+                NEW
+              </span>
+              <span
+                className={`text-[11px] font-semibold tabular-nums ${
+                  round2Summary.isComplete
+                    ? 'text-[#4ADE80]'
+                    : activeEdition === 'round2'
+                      ? 'text-white/85'
+                      : 'text-neutral-400'
+                }`}
+              >
+                {round2Summary.isComplete
+                  ? '✓'
+                  : `${round2Summary.paired}/${round2Summary.total}`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeEdition === 'round1'}
+              data-testid="edition-tab-round1"
+              onClick={() => handleSelectEdition('round1')}
+              className={`min-h-[42px] px-3.5 sm:px-5 py-2 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                activeEdition === 'round1'
+                  ? 'bg-[#F87B03] text-black shadow-[0_0_20px_rgba(248,123,3,0.4)]'
+                  : 'text-neutral-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <span>Round 1</span>
+              <span
+                className={`text-[11px] font-semibold tabular-nums ${
+                  round1Summary.isComplete
+                    ? activeEdition === 'round1'
+                      ? 'text-emerald-950'
+                      : 'text-[#4ADE80]'
+                    : activeEdition === 'round1'
+                      ? 'text-black/75'
+                      : 'text-neutral-400'
+                }`}
+              >
+                {round1Summary.isComplete
+                  ? '✓'
+                  : `${round1Summary.paired}/${round1Summary.total}`}
+              </span>
+            </button>
+          </div>
+        </nav>
+
         {/* Progress & Check Action Bar (Match All -> Lock Correct -> Retry Incorrect) */}
         <section
           aria-label="Game controls"
@@ -514,7 +774,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 text-[#FFD180]"
             >
               <span aria-hidden="true" className="text-[#D6336C]">✦</span>
-              {progressText}
+              {activeEditionLabel} · {progressText}
             </span>
 
             {round.roundAttempts > 0 && (
@@ -530,7 +790,7 @@ export default function App() {
                     ? `Solved in ${round.roundAttempts} ${
                         round.roundAttempts === 1 ? 'round' : 'rounds'
                       }`
-                    : `Round ${round.roundAttempts + 1} · ${lockedCount} locked`}
+                    : `Attempt ${round.roundAttempts + 1} · ${lockedCount} locked`}
                 </span>
               </>
             )}
@@ -605,7 +865,7 @@ export default function App() {
           >
             <div>
               <h2 className="font-display text-3xl uppercase leading-none text-[#FFD180] tabular-nums">
-                ✦ All {totalPairs} Matched
+                ✦ {activeEditionLabel} · All {totalPairs} Matched
               </h2>
               <p className="text-sm text-neutral-200 mt-1 tabular-nums">
                 {round.roundAttempts === 1
@@ -624,7 +884,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => startNewRound(roster)}
+                onClick={() => startNewRound(activeEdition, roster)}
                 data-start="true"
                 className="px-5 py-2.5 min-h-[44px] rounded-lg bg-[#F87B03] hover:bg-[#FFA956] text-black text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
@@ -640,9 +900,7 @@ export default function App() {
               No Pairs Ready Yet
             </h2>
             <p className="text-sm text-neutral-300">
-              {showAdminTrigger
-                ? 'Select Edit Roster in the footer below to add teacher and Christmas tree pairs.'
-                : 'Check back soon once the Ceroc host publishes this season’s festive lineup!'}
+              Check back soon once the Ceroc host publishes this edition&rsquo;s festive lineup!
             </p>
           </section>
         ) : (
@@ -740,27 +998,17 @@ export default function App() {
         )}
       </main>
 
-      {/* Reassuring Privacy Footer & Discreet Builder Separation */}
+      {/* Reassuring Privacy Footer (Zero Admin/Host Controls Visible to Public Players) */}
       <footer className="relative z-10 border-t border-[rgba(255,215,160,0.1)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 text-xs text-neutral-400">
           <div className="space-y-0.5">
             <div className="font-medium text-neutral-300">
-              {roster.seasonTitle || 'Ceroc Christmas Party Game'}
+              {gameConfig.seasonTitle || 'Ceroc Christmas Party Game'}
             </div>
             <p className="text-neutral-400 leading-relaxed">
               No accounts or personal data are collected or stored on any server, and no ad or tracking cookies are used.
             </p>
           </div>
-          {showAdminTrigger && (
-            <button
-              type="button"
-              onClick={handleOpenHostControls}
-              data-testid="edit-roster-trigger"
-              className="min-h-[36px] px-2.5 self-start sm:self-center text-xs font-medium text-neutral-400 hover:text-neutral-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {isHostUnlocked ? 'Edit Roster (unlocked)' : 'Edit Roster'}
-            </button>
-          )}
         </div>
       </footer>
 
@@ -813,14 +1061,16 @@ export default function App() {
       {/* Multi-Round Victory Share & Personal Bests Modal */}
       <ResultsModal
         isOpen={isResultsOpen}
+        edition={activeEdition}
         round={round}
-        personalBests={personalBests}
+        personalBests={bestsByEdition[activeEdition]}
         isNewBest={isNewBest}
         onClose={() => setIsResultsOpen(false)}
-        onPlayAgain={() => startNewRound(roster)}
+        onPlayAgain={() => startNewRound(activeEdition, roster)}
+        onSwitchEdition={handleSelectEdition}
       />
 
-      {/* Lazy-Loaded Host Gate & Management Modals */}
+      {/* Lazy-Loaded Secret-URL-Only Host Gate & Multi-Round Management Modals */}
       <Suspense fallback={null}>
         {isPasscodeOpen && (
           <HostPasscodeModal
@@ -832,9 +1082,10 @@ export default function App() {
         {isManageOpen && (
           <ManageTeachersModal
             isOpen={isManageOpen}
-            roster={roster}
+            gameConfig={gameConfig}
+            initialEdition={activeEdition}
             onClose={() => setIsManageOpen(false)}
-            onSave={handleSaveRoster}
+            onSave={handleSaveGameConfig}
             onLockHost={handleLockHost}
           />
         )}

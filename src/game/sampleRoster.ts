@@ -13,12 +13,25 @@ import tree6Img from '../assets/images/tree_6.jpg';
 import publishedGameData from '../data/publishedGameData.json';
 import { DEFAULT_BADGE_LOGO_URL } from '../utils/assetPaths';
 import {
+  buildMultiRoundConfigFromPublishedData,
   buildRosterFromPublishedData,
+  buildRound2StarterRoster,
   type PublishedGameDataShape,
 } from './matchLogic';
-import { RosterConfig, TeacherEntry, TreeEntry } from './types';
+import {
+  MultiRoundGameConfig,
+  RosterConfig,
+  TeacherEntry,
+  TreeEntry,
+} from './types';
 
-export { DEFAULT_BADGE_LOGO_URL, buildRosterFromPublishedData, type PublishedGameDataShape };
+export {
+  DEFAULT_BADGE_LOGO_URL,
+  buildMultiRoundConfigFromPublishedData,
+  buildRosterFromPublishedData,
+  buildRound2StarterRoster,
+  type PublishedGameDataShape,
+};
 
 export const BUNDLED_IMAGES_BY_FILENAME: Record<string, string> = {
   'teacher_1.jpg': teacher1Img,
@@ -35,16 +48,25 @@ export const BUNDLED_IMAGES_BY_FILENAME: Record<string, string> = {
   'tree_6.jpg': tree6Img,
 };
 
-const initialRoster = buildRosterFromPublishedData(
+const initialConfig = buildMultiRoundConfigFromPublishedData(
   publishedGameData as PublishedGameDataShape,
   BUNDLED_IMAGES_BY_FILENAME,
 );
+
+const initialRoster = initialConfig.rounds[initialConfig.defaultRound];
 
 export const SAMPLE_TREES: TreeEntry[] = initialRoster.trees;
 export const SAMPLE_TEACHERS: TeacherEntry[] = initialRoster.teachers;
 
 export function createDefaultRoster(): RosterConfig {
   return buildRosterFromPublishedData(
+    publishedGameData as PublishedGameDataShape,
+    BUNDLED_IMAGES_BY_FILENAME,
+  );
+}
+
+export function createDefaultMultiRoundConfig(): MultiRoundGameConfig {
+  return buildMultiRoundConfigFromPublishedData(
     publishedGameData as PublishedGameDataShape,
     BUNDLED_IMAGES_BY_FILENAME,
   );

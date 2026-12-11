@@ -1,6 +1,13 @@
 import { validateRoster } from '../game/matchLogic';
-import { RosterConfig, TeacherEntry, TreeEntry } from '../game/types';
 import {
+  GameEditionId,
+  MultiRoundGameConfig,
+  RosterConfig,
+  TeacherEntry,
+  TreeEntry,
+} from '../game/types';
+import {
+  DEFAULT_BADGE_LOGO_URL,
   sanitizePlainText,
   toPublishedAssetPath,
   validateCustomImageUrl,
@@ -15,6 +22,46 @@ export const PUBLISHED_DATA_PATH = 'src/data/publishedGameData.json';
 export const INDEX_HTML_PATH = 'index.html';
 export const PUBLIC_BASE_URL = `https://${GITHUB_REPO_OWNER}.github.io/${GITHUB_REPO_NAME}/`;
 export const GITHUB_ACTIONS_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/actions`;
+
+export interface GitHubRepoTarget {
+  owner: string;
+  repo: string;
+  fullName: string;
+  branch: string;
+  apiBase: string;
+  publicBaseUrl: string;
+  actionsUrl: string;
+  isProduction: boolean;
+}
+
+export function detectGitHubRepoTarget(hostname?: string): GitHubRepoTarget {
+  const host = (
+    hostname !== undefined
+      ? hostname
+      : typeof window !== 'undefined'
+        ? window.location.hostname
+        : ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const isProduction = host.includes('ceroc-socials');
+  const owner = isProduction ? 'Ceroc-Socials' : 'glowsocial-uk';
+  const publicHost = isProduction
+    ? 'ceroc-socials.github.io'
+    : 'glowsocial-uk.github.io';
+
+  return {
+    owner,
+    repo: GITHUB_REPO_NAME,
+    fullName: `${owner}/${GITHUB_REPO_NAME}`,
+    branch: GITHUB_BRANCH,
+    apiBase: `https://api.github.com/repos/${owner}/${GITHUB_REPO_NAME}`,
+    publicBaseUrl: `https://${publicHost}/${GITHUB_REPO_NAME}/`,
+    actionsUrl: `https://github.com/${owner}/${GITHUB_REPO_NAME}/actions`,
+    isProduction,
+  };
+}
 
 const DATA_URL_EXTRACT_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i;
 
@@ -31,12 +78,24 @@ export interface PublishPayloadPlan {
   ogBannerUpload?: PendingUploadBlob;
 }
 
+export interface MultiRoundPublishPayloadPlan {
+  uploads: PendingUploadBlob[];
+  publishedDataJson: string;
+  publishedConfig: MultiRoundGameConfig;
+  ogBannerUpload?: PendingUploadBlob;
+}
+
 export interface PublishResult {
   commitSha: string;
   commitUrl: string;
   uploadedFilesCount: number;
   pairCount: number;
+  round1Count?: number;
+  round2Count?: number;
+  defaultRound?: GameEditionId;
   ogImageUpdated: boolean;
+  repoFullName: string;
+  actionsUrl: string;
 }
 
 function slugifySegment(raw: string, fallback: string): string {
@@ -80,9 +139,16 @@ function decodeBase64Utf8(base64: string): string {
  * Updates Open Graph & Twitter preview meta tags inside index.html so social
  * platforms pick up the fresh 1200x630 live banner with a cache-busting timestamp.
  */
-export function updateIndexHtmlOgTags(html: string, timestamp: number): string {
+export function updateIndexHtmlOgTags(
+  html: string,
+  timestamp: number,
+  publicBaseUrl: string = PUBLIC_BASE_URL,
+): string {
+  const normalizedBase = publicBaseUrl.endsWith('/')
+    ? publicBaseUrl
+    : `${publicBaseUrl}/`;
   const versionStamp = Math.max(1, Math.floor(timestamp));
-  const liveOgImageUrl = `${PUBLIC_BASE_URL}${OG_LIVE_FILENAME}?v=${versionStamp}`;
+  const liveOgImageUrl = `${normalizedBase}${OG_LIVE_FILENAME}?v=${versionStamp}`;
 
   let updated = html;
 
@@ -129,10 +195,12 @@ export function updateIndexHtmlOgTags(html: string, timestamp: number): string {
 
 export function validateRosterForPublish(
   roster: RosterConfig,
+  editionLabel?: string,
 ): { valid: boolean; error?: string } {
+  const prefix = editionLabel ? `${editionLabel} — ` : '';
   const baseCheck = validateRoster(roster.teachers, roster.trees);
   if (!baseCheck.valid) {
-    return { valid: false, error: baseCheck.errors[0] };
+    return { valid: false, error: `${prefix}${baseCheck.errors[0]}` };
   }
 
   const treeById = new Map(roster.trees.map((tr) => [tr.id, tr]));
@@ -143,7 +211,7 @@ export function validateRosterForPublish(
     if (!cleanName) {
       return {
         valid: false,
-        error: `Pair #${i + 1}: enter a teacher name before publishing.`,
+        error: `${prefix}Pair #${i + 1}: enter a teacher name before publishing.`,
       };
     }
 
@@ -151,7 +219,7 @@ export function validateRosterForPublish(
     if (!teacherUrlCheck.valid || !teacherUrlCheck.sanitized) {
       return {
         valid: false,
-        error: `${cleanName}: upload a teacher photo or paste an https:// image URL before publishing.`,
+        error: `${prefix}${cleanName}: upload a teacher photo or paste an https:// image URL before publishing.`,
       };
     }
 
@@ -159,7 +227,7 @@ export function validateRosterForPublish(
     if (!pairedTree) {
       return {
         valid: false,
-        error: `${cleanName}: assign a Christmas tree before publishing.`,
+        error: `${prefix}${cleanName}: assign a Christmas tree before publishing.`,
       };
     }
 
@@ -167,7 +235,7 @@ export function validateRosterForPublish(
     if (!cleanLabel) {
       return {
         valid: false,
-        error: `Pair #${i + 1}: enter a Christmas tree label before publishing.`,
+        error: `${prefix}Pair #${i + 1}: enter a Christmas tree label before publishing.`,
       };
     }
 
@@ -175,7 +243,7 @@ export function validateRosterForPublish(
     if (!treeUrlCheck.valid || !treeUrlCheck.sanitized) {
       return {
         valid: false,
-        error: `${cleanName} (${cleanLabel}): upload a tree photo or paste an https:// image URL before publishing.`,
+        error: `${prefix}${cleanName} (${cleanLabel}): upload a tree photo or paste an https:// image URL before publishing.`,
       };
     }
   }
@@ -183,17 +251,38 @@ export function validateRosterForPublish(
   return { valid: true };
 }
 
-export function preparePublishPayload(
-  roster: RosterConfig,
-  bundledImagesByFilename?: Record<string, string>,
-  ogBannerDataUrl?: string,
-): PublishPayloadPlan {
-  const uploadsByContentHash = new Map<string, PendingUploadBlob>();
-  const uploads: PendingUploadBlob[] = [];
+export function validateMultiRoundForPublish(
+  config: MultiRoundGameConfig,
+): { valid: boolean; error?: string } {
+  const r2Check = validateRosterForPublish(config.rounds.round2, 'Round 2');
+  if (!r2Check.valid) return r2Check;
+
+  const r1Check = validateRosterForPublish(config.rounds.round1, 'Round 1');
+  if (!r1Check.valid) return r1Check;
+
+  return { valid: true };
+}
+
+function buildResolvedRosterForPublish(params: {
+  roster: RosterConfig;
+  editionPrefix: string;
+  timestampSlug: string;
+  bundledImagesByFilename?: Record<string, string>;
+  uploadsByKey: Map<string, PendingUploadBlob>;
+  uploads: PendingUploadBlob[];
+}): RosterConfig {
+  const {
+    roster,
+    editionPrefix,
+    timestampSlug,
+    bundledImagesByFilename,
+    uploadsByKey,
+    uploads,
+  } = params;
 
   const resolveForPublish = (
     rawUrl: string,
-    prefix: string,
+    kindPrefix: string,
     nameHint: string,
   ): string => {
     const trimmed = rawUrl.trim();
@@ -202,13 +291,16 @@ export function preparePublishPayload(
       const subtype = dataMatch[1];
       const base64Content = dataMatch[2];
       const hash = fnv1aHex(base64Content);
-      const existing = uploadsByContentHash.get(hash);
+      const dedupeKey = `${editionPrefix}:${hash}`;
+      const existing = uploadsByKey.get(dedupeKey);
       if (existing) {
         return existing.publishedPath;
       }
       const ext = extFromMimeSubtype(subtype);
-      const slug = slugifySegment(nameHint, prefix);
-      const filename = `${prefix}-${slug}-${hash}.${ext}`;
+      const slug = slugifySegment(nameHint, kindPrefix);
+      const filename = editionPrefix
+        ? `${editionPrefix}-${kindPrefix}-${slug}-${timestampSlug}-${hash}.${ext}`
+        : `${kindPrefix}-${slug}-${hash}.${ext}`;
       const publishedPath = `uploads/${filename}`;
       const repoPath = `public/${publishedPath}`;
       const blobEntry: PendingUploadBlob = {
@@ -216,7 +308,7 @@ export function preparePublishPayload(
         publishedPath,
         base64Content,
       };
-      uploadsByContentHash.set(hash, blobEntry);
+      uploadsByKey.set(dedupeKey, blobEntry);
       uploads.push(blobEntry);
       return publishedPath;
     }
@@ -241,26 +333,64 @@ export function preparePublishPayload(
   }));
 
   const badgePath =
-    resolveForPublish(roster.badgeLogoUrl || 'ceroc-logo.png', 'logo', 'ceroc-logo') ||
-    'ceroc-logo.png';
+    resolveForPublish(
+      roster.badgeLogoUrl || 'ceroc-logo.png',
+      'logo',
+      'ceroc-logo',
+    ) || 'ceroc-logo.png';
 
   const seasonTitle =
     sanitizePlainText(roster.seasonTitle || '') || 'Ceroc Christmas Party Game';
 
-  const publishedRoster: RosterConfig = {
+  return {
     teachers: publishedTeachers,
     trees: publishedTrees,
     badgeLogoUrl: badgePath,
     seasonTitle,
   };
+}
+
+function serializePairsForPublishedRound(roster: RosterConfig) {
+  const treeById = new Map(roster.trees.map((tr) => [tr.id, tr]));
+  return roster.teachers.map((teacher, idx) => {
+    const tree = treeById.get(teacher.assignedTreeId);
+    return {
+      id: teacher.id,
+      teacherId: teacher.id,
+      teacherName: teacher.name,
+      teacherPhotoUrl: teacher.photoUrl,
+      treeId: tree?.id || teacher.assignedTreeId,
+      treeLabel: tree?.label || `Tree ${idx + 1}`,
+      treePhotoUrl: tree?.photoUrl || '',
+      ...(teacher.funFact ? { funFact: teacher.funFact } : {}),
+    };
+  });
+}
+
+export function preparePublishPayload(
+  roster: RosterConfig,
+  bundledImagesByFilename?: Record<string, string>,
+  ogBannerDataUrl?: string,
+): PublishPayloadPlan {
+  const uploadsByKey = new Map<string, PendingUploadBlob>();
+  const uploads: PendingUploadBlob[] = [];
+
+  const publishedRoster = buildResolvedRosterForPublish({
+    roster,
+    editionPrefix: '',
+    timestampSlug: '',
+    bundledImagesByFilename,
+    uploadsByKey,
+    uploads,
+  });
 
   const publishedDataJson = `${JSON.stringify(
     {
       version: 1,
-      seasonTitle,
-      badgeLogoUrl: badgePath,
-      trees: publishedTrees,
-      teachers: publishedTeachers,
+      seasonTitle: publishedRoster.seasonTitle || 'Ceroc Christmas Party Game',
+      badgeLogoUrl: publishedRoster.badgeLogoUrl,
+      trees: publishedRoster.trees,
+      teachers: publishedRoster.teachers,
     },
     null,
     2,
@@ -286,12 +416,106 @@ export function preparePublishPayload(
   };
 }
 
-function mapGitHubErrorMessage(status: number, fallbackMessage?: string): string {
+export function prepareMultiRoundPublishPayload(
+  config: MultiRoundGameConfig,
+  bundledImagesByFilename?: Record<string, string>,
+  ogBannerDataUrl?: string,
+  publishTimestamp: number = Date.now(),
+): MultiRoundPublishPayloadPlan {
+  const uploadsByKey = new Map<string, PendingUploadBlob>();
+  const uploads: PendingUploadBlob[] = [];
+  const timestampSlug = String(Math.floor(publishTimestamp / 1000));
+
+  const sharedSeasonTitle =
+    sanitizePlainText(config.seasonTitle || '') || 'Ceroc Christmas Party Game';
+
+  const publishedRound1 = buildResolvedRosterForPublish({
+    roster: {
+      ...config.rounds.round1,
+      badgeLogoUrl: config.badgeLogoUrl || config.rounds.round1.badgeLogoUrl,
+      seasonTitle: sharedSeasonTitle,
+    },
+    editionPrefix: 'r1',
+    timestampSlug,
+    bundledImagesByFilename,
+    uploadsByKey,
+    uploads,
+  });
+
+  const publishedRound2 = buildResolvedRosterForPublish({
+    roster: {
+      ...config.rounds.round2,
+      badgeLogoUrl: config.badgeLogoUrl || config.rounds.round2.badgeLogoUrl,
+      seasonTitle: sharedSeasonTitle,
+    },
+    editionPrefix: 'r2',
+    timestampSlug,
+    bundledImagesByFilename,
+    uploadsByKey,
+    uploads,
+  });
+
+  const sharedBadgePath =
+    publishedRound2.badgeLogoUrl ||
+    publishedRound1.badgeLogoUrl ||
+    toPublishedAssetPath(DEFAULT_BADGE_LOGO_URL, bundledImagesByFilename) ||
+    'ceroc-logo.png';
+
+  const publishedConfig: MultiRoundGameConfig = {
+    defaultRound: config.defaultRound === 'round1' ? 'round1' : 'round2',
+    seasonTitle: sharedSeasonTitle,
+    badgeLogoUrl: sharedBadgePath,
+    rounds: {
+      round1: { ...publishedRound1, badgeLogoUrl: sharedBadgePath, seasonTitle: sharedSeasonTitle },
+      round2: { ...publishedRound2, badgeLogoUrl: sharedBadgePath, seasonTitle: sharedSeasonTitle },
+    },
+  };
+
+  const publishedDataJson = `${JSON.stringify(
+    {
+      version: 2,
+      defaultRound: publishedConfig.defaultRound,
+      seasonTitle: publishedConfig.seasonTitle,
+      badgeLogoUrl: publishedConfig.badgeLogoUrl,
+      rounds: {
+        round1: serializePairsForPublishedRound(publishedConfig.rounds.round1),
+        round2: serializePairsForPublishedRound(publishedConfig.rounds.round2),
+      },
+    },
+    null,
+    2,
+  )}\n`;
+
+  let ogBannerUpload: PendingUploadBlob | undefined;
+  if (ogBannerDataUrl) {
+    const match = DATA_URL_EXTRACT_RE.exec(ogBannerDataUrl.trim());
+    if (match) {
+      ogBannerUpload = {
+        repoPath: OG_LIVE_REPO_PATH,
+        publishedPath: OG_LIVE_FILENAME,
+        base64Content: match[2],
+      };
+    }
+  }
+
+  return {
+    uploads,
+    publishedDataJson,
+    publishedConfig,
+    ogBannerUpload,
+  };
+}
+
+function mapGitHubErrorMessage(
+  status: number,
+  repoFullName: string,
+  fallbackMessage?: string,
+): string {
   if (status === 401) {
     return 'GitHub token was rejected or expired. Check your Fine-Grained Personal Access Token and try again.';
   }
   if (status === 403 || status === 404) {
-    return 'GitHub denied access to glowsocial-uk/ceroc-christmas-tree-game. Make sure the token has Contents: Read and write permission on this repository.';
+    return `GitHub denied access to ${repoFullName}. Make sure the token has Contents: Read and write permission on this repository.`;
   }
   if (status === 409 || status === 422) {
     return 'GitHub branch main was updated while publishing. Please wait a moment and click Publish Live to Site again.';
@@ -301,11 +525,12 @@ function mapGitHubErrorMessage(status: number, fallbackMessage?: string): string
 
 async function githubRequest<T>(
   fetchFn: typeof fetch,
+  repoTarget: GitHubRepoTarget,
   path: string,
   token: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const response = await fetchFn(`${GITHUB_API_BASE}${path}`, {
+  const response = await fetchFn(`${repoTarget.apiBase}${path}`, {
     ...init,
     headers: {
       Accept: 'application/vnd.github+json',
@@ -326,58 +551,57 @@ async function githubRequest<T>(
     } catch {
       // ignore non-JSON error body
     }
-    throw new Error(mapGitHubErrorMessage(response.status, apiDetail));
+    throw new Error(
+      mapGitHubErrorMessage(response.status, repoTarget.fullName, apiDetail),
+    );
   }
 
   return (await response.json()) as T;
 }
 
-export async function publishRosterToGitHub(params: {
-  roster: RosterConfig;
+async function commitPublishPlanToGitHub(params: {
+  uploads: PendingUploadBlob[];
+  publishedDataJson: string;
+  ogBannerUpload?: PendingUploadBlob;
+  commitMessage: string;
+  pairCount: number;
+  round1Count?: number;
+  round2Count?: number;
+  defaultRound?: GameEditionId;
   token: string;
-  bundledImagesByFilename?: Record<string, string>;
-  ogBannerDataUrl?: string;
-  publishTimestamp?: number;
+  publishTimestamp: number;
+  repoTarget: GitHubRepoTarget;
   onProgress?: (stepMessage: string) => void;
-  fetchFn?: typeof fetch;
+  fetchFn: typeof fetch;
 }): Promise<PublishResult> {
   const {
-    roster,
-    token,
-    bundledImagesByFilename,
-    ogBannerDataUrl,
-    publishTimestamp = Date.now(),
+    uploads,
+    publishedDataJson,
+    ogBannerUpload,
+    commitMessage,
+    pairCount,
+    round1Count,
+    round2Count,
+    defaultRound,
+    token: cleanToken,
+    publishTimestamp,
+    repoTarget,
     onProgress,
-    fetchFn = fetch,
+    fetchFn,
   } = params;
 
-  const cleanToken = token.trim();
-  if (!cleanToken) {
-    throw new Error('Enter your GitHub Fine-Grained Personal Access Token first.');
-  }
-
-  onProgress?.('Validating all teacher and tree pairs…');
-  const check = validateRosterForPublish(roster);
-  if (!check.valid) {
-    throw new Error(check.error || 'Please complete all teacher and tree fields before publishing.');
-  }
-
-  const plan = preparePublishPayload(
-    roster,
-    bundledImagesByFilename,
-    ogBannerDataUrl,
-  );
-
-  onProgress?.('Connecting to GitHub repository (main)…');
+  onProgress?.(`Connecting to ${repoTarget.fullName} (${repoTarget.branch})…`);
   const refData = await githubRequest<{ object: { sha: string } }>(
     fetchFn,
-    `/git/ref/heads/${GITHUB_BRANCH}`,
+    repoTarget,
+    `/git/ref/heads/${repoTarget.branch}`,
     cleanToken,
   );
   const headCommitSha = refData.object.sha;
 
   const commitData = await githubRequest<{ tree: { sha: string } }>(
     fetchFn,
+    repoTarget,
     `/git/commits/${headCommitSha}`,
     cleanToken,
   );
@@ -390,14 +614,15 @@ export async function publishRosterToGitHub(params: {
     sha: string;
   }> = [];
 
-  if (plan.uploads.length > 0) {
-    for (let i = 0; i < plan.uploads.length; i++) {
-      const upload = plan.uploads[i];
+  if (uploads.length > 0) {
+    for (let i = 0; i < uploads.length; i++) {
+      const upload = uploads[i];
       onProgress?.(
-        `Uploading compressed image ${i + 1} of ${plan.uploads.length}…`,
+        `Uploading compressed image ${i + 1} of ${uploads.length}…`,
       );
       const blob = await githubRequest<{ sha: string }>(
         fetchFn,
+        repoTarget,
         '/git/blobs',
         cleanToken,
         {
@@ -418,38 +643,45 @@ export async function publishRosterToGitHub(params: {
   }
 
   let ogImageUpdated = false;
-  if (plan.ogBannerUpload) {
+  if (ogBannerUpload) {
     onProgress?.('Uploading live 1200x630 social preview banner…');
     const ogBlob = await githubRequest<{ sha: string }>(
       fetchFn,
+      repoTarget,
       '/git/blobs',
       cleanToken,
       {
         method: 'POST',
         body: JSON.stringify({
-          content: plan.ogBannerUpload.base64Content,
+          content: ogBannerUpload.base64Content,
           encoding: 'base64',
         }),
       },
     );
     treeEntries.push({
-      path: plan.ogBannerUpload.repoPath,
+      path: ogBannerUpload.repoPath,
       mode: '100644',
       type: 'blob',
       sha: ogBlob.sha,
     });
 
-    onProgress?.('Updating Open Graph preview tags in index.html…');
+    onProgress?.(`Updating Open Graph preview tags in index.html (${repoTarget.owner})…`);
     const indexFile = await githubRequest<{ content?: string; encoding?: string }>(
       fetchFn,
+      repoTarget,
       `/contents/${INDEX_HTML_PATH}?ref=${encodeURIComponent(headCommitSha)}`,
       cleanToken,
     );
     if (indexFile.content) {
       const currentHtml = decodeBase64Utf8(indexFile.content);
-      const updatedHtml = updateIndexHtmlOgTags(currentHtml, publishTimestamp);
+      const updatedHtml = updateIndexHtmlOgTags(
+        currentHtml,
+        publishTimestamp,
+        repoTarget.publicBaseUrl,
+      );
       const indexBlob = await githubRequest<{ sha: string }>(
         fetchFn,
+        repoTarget,
         '/git/blobs',
         cleanToken,
         {
@@ -473,12 +705,13 @@ export async function publishRosterToGitHub(params: {
   onProgress?.('Saving publishedGameData.json…');
   const jsonBlob = await githubRequest<{ sha: string }>(
     fetchFn,
+    repoTarget,
     '/git/blobs',
     cleanToken,
     {
       method: 'POST',
       body: JSON.stringify({
-        content: plan.publishedDataJson,
+        content: publishedDataJson,
         encoding: 'utf-8',
       }),
     },
@@ -490,9 +723,10 @@ export async function publishRosterToGitHub(params: {
     sha: jsonBlob.sha,
   });
 
-  onProgress?.('Creating single atomic commit on main…');
+  onProgress?.(`Creating single atomic commit on ${repoTarget.branch}…`);
   const newTree = await githubRequest<{ sha: string }>(
     fetchFn,
+    repoTarget,
     '/git/trees',
     cleanToken,
     {
@@ -506,12 +740,13 @@ export async function publishRosterToGitHub(params: {
 
   const newCommit = await githubRequest<{ sha: string; html_url?: string }>(
     fetchFn,
+    repoTarget,
     '/git/commits',
     cleanToken,
     {
       method: 'POST',
       body: JSON.stringify({
-        message: `Publish live Ceroc lineup (${roster.teachers.length} pairs)`,
+        message: commitMessage,
         tree: newTree.sha,
         parents: [headCommitSha],
       }),
@@ -520,7 +755,8 @@ export async function publishRosterToGitHub(params: {
 
   await githubRequest<{ object: { sha: string } }>(
     fetchFn,
-    `/git/refs/heads/${GITHUB_BRANCH}`,
+    repoTarget,
+    `/git/refs/heads/${repoTarget.branch}`,
     cleanToken,
     {
       method: 'PATCH',
@@ -534,9 +770,127 @@ export async function publishRosterToGitHub(params: {
     commitSha: newCommit.sha,
     commitUrl:
       newCommit.html_url ||
-      `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/commit/${newCommit.sha}`,
-    uploadedFilesCount: plan.uploads.length,
-    pairCount: roster.teachers.length,
+      `https://github.com/${repoTarget.fullName}/commit/${newCommit.sha}`,
+    uploadedFilesCount: uploads.length,
+    pairCount,
+    round1Count,
+    round2Count,
+    defaultRound,
     ogImageUpdated,
+    repoFullName: repoTarget.fullName,
+    actionsUrl: repoTarget.actionsUrl,
   };
+}
+
+export async function publishMultiRoundToGitHub(params: {
+  config: MultiRoundGameConfig;
+  token: string;
+  bundledImagesByFilename?: Record<string, string>;
+  ogBannerDataUrl?: string;
+  publishTimestamp?: number;
+  repoTarget?: GitHubRepoTarget;
+  onProgress?: (stepMessage: string) => void;
+  fetchFn?: typeof fetch;
+}): Promise<PublishResult> {
+  const {
+    config,
+    token,
+    bundledImagesByFilename,
+    ogBannerDataUrl,
+    publishTimestamp = Date.now(),
+    repoTarget = detectGitHubRepoTarget(),
+    onProgress,
+    fetchFn = fetch,
+  } = params;
+
+  const cleanToken = token.trim();
+  if (!cleanToken) {
+    throw new Error('Enter your GitHub Fine-Grained Personal Access Token first.');
+  }
+
+  onProgress?.('Validating Round 2 and Round 1 lineups…');
+  const check = validateMultiRoundForPublish(config);
+  if (!check.valid) {
+    throw new Error(
+      check.error || 'Please complete all teacher and tree fields before publishing.',
+    );
+  }
+
+  const plan = prepareMultiRoundPublishPayload(
+    config,
+    bundledImagesByFilename,
+    ogBannerDataUrl,
+    publishTimestamp,
+  );
+
+  const r1Count = plan.publishedConfig.rounds.round1.teachers.length;
+  const r2Count = plan.publishedConfig.rounds.round2.teachers.length;
+
+  return commitPublishPlanToGitHub({
+    uploads: plan.uploads,
+    publishedDataJson: plan.publishedDataJson,
+    ogBannerUpload: plan.ogBannerUpload,
+    commitMessage: `Publish Ceroc lineup (Round 2: ${r2Count} pairs, Round 1: ${r1Count} pairs)`,
+    pairCount: r1Count + r2Count,
+    round1Count: r1Count,
+    round2Count: r2Count,
+    defaultRound: plan.publishedConfig.defaultRound,
+    token: cleanToken,
+    publishTimestamp,
+    repoTarget,
+    onProgress,
+    fetchFn,
+  });
+}
+
+export async function publishRosterToGitHub(params: {
+  roster: RosterConfig;
+  token: string;
+  bundledImagesByFilename?: Record<string, string>;
+  ogBannerDataUrl?: string;
+  publishTimestamp?: number;
+  repoTarget?: GitHubRepoTarget;
+  onProgress?: (stepMessage: string) => void;
+  fetchFn?: typeof fetch;
+}): Promise<PublishResult> {
+  const {
+    roster,
+    token,
+    bundledImagesByFilename,
+    ogBannerDataUrl,
+    publishTimestamp = Date.now(),
+    repoTarget = detectGitHubRepoTarget(),
+    onProgress,
+    fetchFn = fetch,
+  } = params;
+
+  const cleanToken = token.trim();
+  if (!cleanToken) {
+    throw new Error('Enter your GitHub Fine-Grained Personal Access Token first.');
+  }
+
+  onProgress?.('Validating all teacher and tree pairs…');
+  const check = validateRosterForPublish(roster);
+  if (!check.valid) {
+    throw new Error(check.error || 'Please complete all teacher and tree fields before publishing.');
+  }
+
+  const plan = preparePublishPayload(
+    roster,
+    bundledImagesByFilename,
+    ogBannerDataUrl,
+  );
+
+  return commitPublishPlanToGitHub({
+    uploads: plan.uploads,
+    publishedDataJson: plan.publishedDataJson,
+    ogBannerUpload: plan.ogBannerUpload,
+    commitMessage: `Publish live Ceroc lineup (${roster.teachers.length} pairs)`,
+    pairCount: roster.teachers.length,
+    token: cleanToken,
+    publishTimestamp,
+    repoTarget,
+    onProgress,
+    fetchFn,
+  });
 }

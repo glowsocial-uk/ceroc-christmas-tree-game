@@ -2,19 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assignTreeWithSwap,
+  buildMultiRoundConfigFromPublishedData,
   buildRosterFromPublishedData,
   buildShuffledBoard,
   createInitialRoundState,
   isTeacherCorrectForTree,
+  loadSavedRoundProgress,
   parseRosterImport,
   placeTeacherOnTree,
   removeTeacherFromTree,
   roundReducer,
+  saveRoundProgress,
   serializeRosterExport,
   validateRoster,
   type PublishedGameDataShape,
 } from './matchLogic';
-import { RosterConfig, TeacherEntry, TreeEntry } from './types';
+import { MultiRoundGameConfig, RosterConfig, TeacherEntry, TreeEntry } from './types';
 import publishedGameData from '../data/publishedGameData.json';
 import {
   formatFestiveTreeLabel,
@@ -28,7 +31,10 @@ import {
   GITHUB_API_BASE,
   INDEX_HTML_PATH,
   PUBLISHED_DATA_PATH,
+  detectGitHubRepoTarget,
+  prepareMultiRoundPublishPayload,
   preparePublishPayload,
+  publishMultiRoundToGitHub,
   publishRosterToGitHub,
   updateIndexHtmlOgTags,
   validateRosterForPublish,
@@ -40,7 +46,7 @@ import {
 import { estimateDataUrlBytes } from '../utils/imageUpload';
 import {
   HOST_PASSCODE,
-  isAdminTriggerVisibleFromUrl,
+  resolveEditionFromUrl,
   shouldOpenHostGateFromUrl,
   verifyHostPasscode,
 } from '../utils/hostGate';
@@ -50,6 +56,8 @@ import {
   buildShareSummary,
   computeNextPersonalBests,
   EMPTY_PERSONAL_BESTS,
+  loadPersonalBests,
+  savePersonalBests,
 } from '../utils/shareScore';
 
 const FIXTURE_TREES: TreeEntry[] = [
@@ -408,23 +416,26 @@ test('validateCustomImageUrl and sanitizePlainText enforce safe https URLs and c
   assert.equal(imported.roster?.teachers[0]?.photoUrl, '');
 });
 
-test('host gate verifies passcode and URL triggers accurately', () => {
+test('host gate verifies passcode, secret URL triggers, and round deep links accurately', () => {
   assert.equal(verifyHostPasscode(HOST_PASSCODE), true);
   assert.equal(verifyHostPasscode(`  ${HOST_PASSCODE.toUpperCase()}  `), true);
   assert.equal(verifyHostPasscode('wrong-passcode'), false);
 
+  assert.equal(shouldOpenHostGateFromUrl('?admin=1', ''), true);
   assert.equal(shouldOpenHostGateFromUrl('?host=1', ''), true);
   assert.equal(shouldOpenHostGateFromUrl('?host=true', ''), true);
   assert.equal(shouldOpenHostGateFromUrl('?edit=roster', ''), true);
+  assert.equal(shouldOpenHostGateFromUrl('', '#admin'), true);
   assert.equal(shouldOpenHostGateFromUrl('', '#host'), true);
   assert.equal(shouldOpenHostGateFromUrl('', '#staff'), true);
   assert.equal(shouldOpenHostGateFromUrl('', '#edit-roster'), true);
   assert.equal(shouldOpenHostGateFromUrl('', ''), false);
+  assert.equal(shouldOpenHostGateFromUrl('?round=1', ''), false);
 
-  assert.equal(isAdminTriggerVisibleFromUrl('?admin=1'), true);
-  assert.equal(isAdminTriggerVisibleFromUrl('?foo=bar&admin=1'), true);
-  assert.equal(isAdminTriggerVisibleFromUrl('?admin=0'), false);
-  assert.equal(isAdminTriggerVisibleFromUrl(''), false);
+  assert.equal(resolveEditionFromUrl('?round=1', 'round2'), 'round1');
+  assert.equal(resolveEditionFromUrl('?round=2', 'round1'), 'round2');
+  assert.equal(resolveEditionFromUrl('', 'round2'), 'round2');
+  assert.equal(resolveEditionFromUrl('', 'round1'), 'round1');
 });
 
 test('formatFestiveTreeLabel converts generic Tree N labels and preserves custom labels', () => {
@@ -663,7 +674,8 @@ test('updateIndexHtmlOgTags and publishRosterToGitHub commit og-preview-live.jpg
   </head>
 </html>`;
 
-  const updatedHtml = updateIndexHtmlOgTags(sampleHtml, 1733560000123);
+  const prodBaseUrl = 'https://Ceroc-Socials.github.io/ceroc-christmas-tree-game/';
+  const updatedHtml = updateIndexHtmlOgTags(sampleHtml, 1733560000123, prodBaseUrl);
   assert.ok(
     updatedHtml.includes(
       'https://Ceroc-Socials.github.io/ceroc-christmas-tree-game/og-preview-live.jpg?v=1733560000123',
@@ -672,6 +684,13 @@ test('updateIndexHtmlOgTags and publishRosterToGitHub commit og-preview-live.jpg
   assert.ok(updatedHtml.includes('content="image/jpeg"'));
   assert.ok(updatedHtml.includes('content="1200"'));
   assert.ok(updatedHtml.includes('content="630"'));
+
+  const stagingHtml = updateIndexHtmlOgTags(sampleHtml, 1733560000123);
+  assert.ok(
+    stagingHtml.includes(
+      'https://glowsocial-uk.github.io/ceroc-christmas-tree-game/og-preview-live.jpg?v=1733560000123',
+    ),
+  );
 
   const ogDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
   const uploadedBlobs: Array<{ content: string; encoding: string }> = [];
@@ -732,4 +751,230 @@ test('updateIndexHtmlOgTags and publishRosterToGitHub commit og-preview-live.jpg
     b.content.includes('og-preview-live.jpg?v=1733560000123'),
   );
   assert.ok(indexBlob);
+});
+
+test('buildMultiRoundConfigFromPublishedData supports legacy v1 data as round1, provides Round 2 starter pairs, and parses v2 multi-round data', () => {
+  const bundledMap = {
+    'teacher_1.jpg': '/ceroc-christmas-tree-game/assets/teacher_1.jpg',
+    'tree_1.jpg': '/ceroc-christmas-tree-game/assets/tree_1.jpg',
+  };
+
+  // Current publishedGameData.json (v1 single-round) maps cleanly to round1, with Round 2 starter pairs & defaultRound = 'round2'
+  const fromExisting = buildMultiRoundConfigFromPublishedData(
+    publishedGameData as PublishedGameDataShape,
+    bundledMap,
+  );
+  assert.equal(fromExisting.defaultRound, 'round2');
+  assert.equal(fromExisting.rounds.round1.teachers.length, 12);
+  assert.equal(fromExisting.rounds.round2.teachers.length, 6);
+
+  // Array-of-pairs shape maps cleanly to round1
+  const fromArray = buildMultiRoundConfigFromPublishedData(
+    [
+      {
+        teacherName: 'Alice',
+        teacherPhotoUrl: 'uploads/r1-alice.jpg',
+        treeLabel: 'Tree 1',
+        treePhotoUrl: 'uploads/r1-tree1.jpg',
+        funFact: 'Silver sparkles',
+      },
+    ],
+    bundledMap,
+  );
+  assert.equal(fromArray.rounds.round1.teachers[0]?.name, 'Alice');
+  assert.equal(
+    fromArray.rounds.round1.teachers[0]?.photoUrl,
+    '/ceroc-christmas-tree-game/uploads/r1-alice.jpg',
+  );
+  assert.equal(fromArray.rounds.round2.teachers.length, 6);
+
+  // Combined v2 schema preserves BOTH round1 and round2 and respects defaultRound
+  const fromV2 = buildMultiRoundConfigFromPublishedData(
+    {
+      version: 2,
+      defaultRound: 'round1',
+      seasonTitle: 'Ceroc 2026 Two Rounds',
+      badgeLogoUrl: 'ceroc-logo.png',
+      rounds: {
+        round1: [
+          {
+            teacherId: 'r1-t1',
+            teacherName: 'Jon',
+            teacherPhotoUrl: 'uploads/r1-jon.jpg',
+            treeId: 'r1-tr1',
+            treeLabel: 'Tree 1',
+            treePhotoUrl: 'uploads/r1-t1.jpg',
+          },
+        ],
+        round2: [
+          {
+            teacherId: 'r2-t1',
+            teacherName: 'Lyndsey',
+            teacherPhotoUrl: 'uploads/r2-lyndsey.jpg',
+            treeId: 'r2-tr1',
+            treeLabel: 'Tree 1',
+            treePhotoUrl: 'uploads/r2-t1.jpg',
+          },
+        ],
+      },
+    },
+    bundledMap,
+  );
+  assert.equal(fromV2.defaultRound, 'round1');
+  assert.equal(fromV2.rounds.round1.teachers[0]?.name, 'Jon');
+  assert.equal(fromV2.rounds.round2.teachers[0]?.name, 'Lyndsey');
+});
+
+test('per-edition localStorage progress, personal bests migration, and edition share text stay cleanly isolated', () => {
+  const store = new Map<string, string>();
+  const mockStorage: Pick<Storage, 'getItem' | 'setItem'> = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, val) => {
+      store.set(key, val);
+    },
+  };
+
+  // Seed legacy key before Round 1 stats load
+  store.set(
+    'ceroc_christmas_tree_bests_v2',
+    JSON.stringify({
+      roundsPlayed: 4,
+      bestRounds: 2,
+      bestScoreLabel: '2 Rounds',
+      firstTryWins: 1,
+    }),
+  );
+
+  const migratedR1 = loadPersonalBests('round1', mockStorage);
+  assert.equal(migratedR1.roundsPlayed, 4);
+  assert.equal(migratedR1.bestRounds, 2);
+
+  const freshR2 = loadPersonalBests('round2', mockStorage);
+  assert.equal(freshR2.roundsPlayed, 0);
+  assert.equal(freshR2.bestScoreLabel, '—');
+
+  savePersonalBests(
+    { roundsPlayed: 1, bestRounds: 1, bestScoreLabel: '1 Round', firstTryWins: 1 },
+    'round2',
+    mockStorage,
+  );
+  assert.equal(loadPersonalBests('round2', mockStorage).firstTryWins, 1);
+  assert.equal(loadPersonalBests('round1', mockStorage).roundsPlayed, 4);
+
+  // Per-edition board progress stays independent
+  let r1State = createInitialRoundState(FIXTURE_ROSTER);
+  r1State = roundReducer(r1State, {
+    type: 'PAIR_TEACHER_TREE',
+    teacherId: 'teacher-1',
+    treeId: 'tree-1',
+  });
+  saveRoundProgress('round1', r1State, mockStorage);
+
+  const hydratedR1 = loadSavedRoundProgress('round1', FIXTURE_ROSTER, mockStorage);
+  const hydratedR2 = loadSavedRoundProgress('round2', FIXTURE_ROSTER, mockStorage);
+  assert.equal(hydratedR1.draftPlacements['tree-1'], 'teacher-1');
+  assert.deepEqual(hydratedR2.draftPlacements, {});
+
+  const shareR2 = buildShareSummary(r1State, 'https://ceroc-socials.github.io/ceroc-christmas-tree-game/', 'round2');
+  assert.ok(shareR2.shareText.includes('Ceroc Christmas Tree Match — Round 2'));
+  assert.ok(shareR2.shareText.includes('https://ceroc-socials.github.io/ceroc-christmas-tree-game/'));
+});
+
+test('detectGitHubRepoTarget and publishMultiRoundToGitHub target production vs staging dynamically with non-colliding r1/r2 filenames', async () => {
+  const prodTarget = detectGitHubRepoTarget('ceroc-socials.github.io');
+  assert.equal(prodTarget.fullName, 'Ceroc-Socials/ceroc-christmas-tree-game');
+  assert.equal(
+    prodTarget.publicBaseUrl,
+    'https://ceroc-socials.github.io/ceroc-christmas-tree-game/',
+  );
+
+  const stagingTarget = detectGitHubRepoTarget('glowsocial-uk.github.io');
+  assert.equal(stagingTarget.fullName, 'glowsocial-uk/ceroc-christmas-tree-game');
+  const localTarget = detectGitHubRepoTarget('localhost');
+  assert.equal(localTarget.fullName, 'glowsocial-uk/ceroc-christmas-tree-game');
+
+  const sampleDataUrl = 'data:image/jpeg;base64,AQIDBAUGBwg=';
+  const multiConfig: MultiRoundGameConfig = {
+    defaultRound: 'round2',
+    seasonTitle: 'Ceroc Festive 2026',
+    badgeLogoUrl: 'ceroc-logo.png',
+    rounds: {
+      round1: {
+        badgeLogoUrl: 'ceroc-logo.png',
+        trees: [{ id: 'r1-tr1', label: 'Tree 1', photoUrl: 'uploads/existing-r1.jpg' }],
+        teachers: [
+          { id: 'r1-t1', name: 'Jon', photoUrl: sampleDataUrl, assignedTreeId: 'r1-tr1' },
+        ],
+      },
+      round2: {
+        badgeLogoUrl: 'ceroc-logo.png',
+        trees: [{ id: 'r2-tr1', label: 'Tree 1', photoUrl: sampleDataUrl }],
+        teachers: [
+          { id: 'r2-t1', name: 'Lyndsey', photoUrl: sampleDataUrl, assignedTreeId: 'r2-tr1' },
+        ],
+      },
+    },
+  };
+
+  const plan = prepareMultiRoundPublishPayload(multiConfig, undefined, undefined, 1733911500000);
+  const parsedJson = JSON.parse(plan.publishedDataJson) as {
+    version: number;
+    defaultRound: string;
+    rounds: { round1: unknown[]; round2: unknown[] };
+  };
+  assert.equal(parsedJson.version, 2);
+  assert.equal(parsedJson.defaultRound, 'round2');
+  assert.equal(parsedJson.rounds.round1.length, 1);
+  assert.equal(parsedJson.rounds.round2.length, 1);
+  assert.equal(
+    plan.uploads.some((u) => /^public\/uploads\/r1-/.test(u.repoPath)),
+    true,
+  );
+  assert.equal(
+    plan.uploads.some((u) => /^public\/uploads\/r2-/.test(u.repoPath)),
+    true,
+  );
+
+  let requestedApiUrl = '';
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    if (!requestedApiUrl) requestedApiUrl = url;
+
+    if (url.endsWith('/git/ref/heads/main') && method === 'GET') {
+      return new Response(JSON.stringify({ object: { sha: 'head-1' } }), { status: 200 });
+    }
+    if (url.endsWith('/git/commits/head-1') && method === 'GET') {
+      return new Response(JSON.stringify({ tree: { sha: 'base-1' } }), { status: 200 });
+    }
+    if (url.endsWith('/git/blobs') && method === 'POST') {
+      return new Response(JSON.stringify({ sha: 'blob-1' }), { status: 201 });
+    }
+    if (url.endsWith('/git/trees') && method === 'POST') {
+      return new Response(JSON.stringify({ sha: 'tree-1' }), { status: 201 });
+    }
+    if (url.endsWith('/git/commits') && method === 'POST') {
+      return new Response(
+        JSON.stringify({ sha: 'commit-1', html_url: 'https://github.com/Ceroc-Socials/ceroc-christmas-tree-game/commit/commit-1' }),
+        { status: 201 },
+      );
+    }
+    if (url.endsWith('/git/refs/heads/main') && method === 'PATCH') {
+      return new Response(JSON.stringify({ object: { sha: 'commit-1' } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ message: 'Unexpected call' }), { status: 500 });
+  }) as unknown as typeof fetch;
+
+  const res = await publishMultiRoundToGitHub({
+    config: multiConfig,
+    token: 'token-123',
+    repoTarget: prodTarget,
+    publishTimestamp: 1733911500000,
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(res.repoFullName, 'Ceroc-Socials/ceroc-christmas-tree-game');
+  assert.ok(requestedApiUrl.startsWith('https://api.github.com/repos/Ceroc-Socials/ceroc-christmas-tree-game'));
+  assert.equal(res.round1Count, 1);
+  assert.equal(res.round2Count, 1);
 });
