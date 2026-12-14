@@ -1,153 +1,252 @@
 {
-  "version": 1,
+  "version": 2,
+  "defaultRound": "round2",
   "seasonTitle": "Ceroc Christmas Party Game",
   "badgeLogoUrl": "ceroc-logo.png",
-  "trees": [
-    {
-      "id": "tree-3",
-      "label": "Tree 1",
-      "photoUrl": "uploads/tree-tree-1-ed693127.jpg"
-    },
-    {
-      "id": "tree-4",
-      "label": "Tree 2",
-      "photoUrl": "uploads/tree-tree-2-63c3e7d2.jpg"
-    },
-    {
-      "id": "tree-5",
-      "label": "Tree 3",
-      "photoUrl": "uploads/tree-tree-3-a1ba3c82.jpg"
-    },
-    {
-      "id": "tree-6",
-      "label": "Tree 4",
-      "photoUrl": "uploads/tree-tree-4-22ca4215.jpg"
-    },
-    {
-      "id": "tree-7833-9zn-5",
-      "label": "Tree 5",
-      "photoUrl": "uploads/tree-tree-5-383eccb3.jpg"
-    },
-    {
-      "id": "tree-7641-iql-6",
-      "label": "Tree 6",
-      "photoUrl": "uploads/tree-tree-6-9fa7c21c.jpg"
-    },
-    {
-      "id": "tree-8041-mxg-7",
-      "label": "Tree 7",
-      "photoUrl": "uploads/tree-tree-7-34213151.jpg"
-    },
-    {
-      "id": "tree-1379-19t-8",
-      "label": "Tree 8",
-      "photoUrl": "uploads/tree-tree-8-2a87549f.jpg"
-    },
-    {
-      "id": "tree-6767-n0z-9",
-      "label": "Tree 9",
-      "photoUrl": "uploads/tree-tree-9-ba7b9be3.jpg"
-    },
-    {
-      "id": "tree-3127-cd0-10",
-      "label": "Tree 10",
-      "photoUrl": "uploads/tree-tree-10-508d67d7.jpg"
-    },
-    {
-      "id": "tree-9381-jxc-11",
-      "label": "Tree 11",
-      "photoUrl": "uploads/tree-tree-11-b4b8f24d.jpg"
-    },
-    {
-      "id": "tree-1253-s5o-12",
-      "label": "Tree 12",
-      "photoUrl": "uploads/tree-tree-12-d86a20c5.jpg"
-    }
-  ],
-  "teachers": [
-    {
-      "id": "teacher-3",
-      "name": "Jon (and Immy)",
-      "photoUrl": "uploads/teacher-jon-and-immy-9818a043.jpg",
-      "assignedTreeId": "tree-3",
-      "funFact": "A classic real pine dressed in warm fairy lights, wooden hearts, and a cheeky red-hatted gonk taking pride of place in the middle."
-    },
-    {
-      "id": "teacher-4",
-      "name": "Jordan",
-      "photoUrl": "uploads/teacher-jordan-39237461.jpg",
-      "assignedTreeId": "tree-4",
-      "funFact": "Sleek matte-black and midnight baubles with crisp white micro-lights and a statement star topper: effortlessly cool and understated."
-    },
-    {
-      "id": "teacher-5",
-      "name": "Lyndsey",
-      "photoUrl": "uploads/teacher-lyndsey-0f159e3b.jpg",
-      "assignedTreeId": "tree-5",
-      "funFact": "Champagne gold baubles, frosted pinecones, and a plush reindeer keeping watch underneath: pure warm elegance from top star to floor."
-    },
-    {
-      "id": "teacher-6",
-      "name": "Sheena",
-      "photoUrl": "uploads/teacher-callum-reid-8f1c2bf2.jpg",
-      "assignedTreeId": "tree-6",
-      "funFact": "Who needs pine needles? A rainbow-lit wooden ladder tree complete with hanging baubles, Tigger on top, and dog treats waiting underneath."
-    },
-    {
-      "id": "teacher-7833-9zn-5",
-      "name": "Jemima",
-      "photoUrl": "uploads/teacher-jemima-90995dc2.jpg",
-      "assignedTreeId": "tree-7833-9zn-5",
-      "funFact": "Glass icicles, a fluffy reindeer ornament, and an oversized woven white star tucked into the lower branches alongside warm and cool fairy lights."
-    },
-    {
-      "id": "teacher-7641-iql-6",
-      "name": "Dan",
-      "photoUrl": "uploads/teacher-dan-304e81e3.jpg",
-      "assignedTreeId": "tree-7641-iql-6",
-      "funFact": "A crisp white snow tree arranged in a full colour-gradient rainbow from red at the top to purple at the base, plus a cheeky Santa hat perched on the TV."
-    },
-    {
-      "id": "teacher-8041-mxg-7",
-      "name": "Greg & Lynn",
-      "photoUrl": "uploads/teacher-greg-lynn-2262ab80.jpg",
-      "assignedTreeId": "tree-8041-mxg-7",
-      "funFact": "Improvisation of the year: stacked bags of British Gypsum MultiFinish plaster draped in green fabric, wrapped in red and silver tinsel, and crowned with a cream poinsettia wreath."
-    },
-    {
-      "id": "teacher-1379-19t-8",
-      "name": "Jess",
-      "photoUrl": "uploads/teacher-jess-98249af4.jpg",
-      "assignedTreeId": "tree-1379-19t-8",
-      "funFact": "Classic multi-coloured retro lights reaching right up to the ceiling, topped with a rustic star and packed with polar bear and festive keepsake ornaments."
-    },
-    {
-      "id": "teacher-6767-n0z-9",
-      "name": "Josie",
-      "photoUrl": "uploads/teacher-teacher-9-a0785155.jpg",
-      "assignedTreeId": "tree-6767-n0z-9",
-      "funFact": "Pure showhome glamour: frosted champagne sprays, oversized dark velvet poinsettias, teal baubles, and a matching illuminated garland framing the ceiling above."
-    },
-    {
-      "id": "teacher-3127-cd0-10",
-      "name": "Laura",
-      "photoUrl": "uploads/teacher-laura-13924b46.jpg",
-      "assignedTreeId": "tree-3127-cd0-10",
-      "funFact": "Jewel-toned peacock blues, teals, and emerald baubles paired with warm micro-lights, a clip-on blue peacock, and a woven wicker basket base."
-    },
-    {
-      "id": "teacher-9381-jxc-11",
-      "name": "Nic",
-      "photoUrl": "uploads/teacher-nic-0a84ac75.jpg",
-      "assignedTreeId": "tree-9381-jxc-11",
-      "funFact": "Wrapped top to toe in warm copper and bronze tinsel with matching metallic baubles, soft white lights, and a crisp silver star on top."
-    },
-    {
-      "id": "teacher-1253-s5o-12",
-      "name": "Scarlett",
-      "photoUrl": "uploads/teacher-teacher-12-f01ac5e6.jpg",
-      "assignedTreeId": "tree-1253-s5o-12",
-      "funFact": "Bursting with personality: a golden tinsel starburst topper, a plush Santa and penguin standing guard on the floor, and a line-up of Santa nesting dolls on the windowsill."
-    }
-  ]
+  "rounds": {
+    "round1": [
+      {
+        "id": "teacher-3",
+        "teacherId": "teacher-3",
+        "teacherName": "Jon (and Immy)",
+        "teacherPhotoUrl": "uploads/teacher-jon-and-immy-9818a043.jpg",
+        "treeId": "tree-3",
+        "treeLabel": "Tree 1",
+        "treePhotoUrl": "uploads/tree-tree-1-ed693127.jpg",
+        "funFact": "A classic real pine dressed in warm fairy lights, wooden hearts, and a cheeky red-hatted gonk taking pride of place in the middle."
+      },
+      {
+        "id": "teacher-4",
+        "teacherId": "teacher-4",
+        "teacherName": "Jordan",
+        "teacherPhotoUrl": "uploads/teacher-jordan-39237461.jpg",
+        "treeId": "tree-4",
+        "treeLabel": "Tree 2",
+        "treePhotoUrl": "uploads/tree-tree-2-63c3e7d2.jpg",
+        "funFact": "Sleek matte-black and midnight baubles with crisp white micro-lights and a statement star topper: effortlessly cool and understated."
+      },
+      {
+        "id": "teacher-5",
+        "teacherId": "teacher-5",
+        "teacherName": "Lyndsey",
+        "teacherPhotoUrl": "uploads/teacher-lyndsey-0f159e3b.jpg",
+        "treeId": "tree-5",
+        "treeLabel": "Tree 3",
+        "treePhotoUrl": "uploads/tree-tree-3-a1ba3c82.jpg",
+        "funFact": "Champagne gold baubles, frosted pinecones, and a plush reindeer keeping watch underneath: pure warm elegance from top star to floor."
+      },
+      {
+        "id": "teacher-6",
+        "teacherId": "teacher-6",
+        "teacherName": "Sheena",
+        "teacherPhotoUrl": "uploads/teacher-callum-reid-8f1c2bf2.jpg",
+        "treeId": "tree-6",
+        "treeLabel": "Tree 4",
+        "treePhotoUrl": "uploads/tree-tree-4-22ca4215.jpg",
+        "funFact": "Who needs pine needles? A rainbow-lit wooden ladder tree complete with hanging baubles, Tigger on top, and dog treats waiting underneath."
+      },
+      {
+        "id": "teacher-7833-9zn-5",
+        "teacherId": "teacher-7833-9zn-5",
+        "teacherName": "Jemima",
+        "teacherPhotoUrl": "uploads/teacher-jemima-90995dc2.jpg",
+        "treeId": "tree-7833-9zn-5",
+        "treeLabel": "Tree 5",
+        "treePhotoUrl": "uploads/tree-tree-5-383eccb3.jpg",
+        "funFact": "Glass icicles, a fluffy reindeer ornament, and an oversized woven white star tucked into the lower branches alongside warm and cool fairy lights."
+      },
+      {
+        "id": "teacher-7641-iql-6",
+        "teacherId": "teacher-7641-iql-6",
+        "teacherName": "Dan",
+        "teacherPhotoUrl": "uploads/teacher-dan-304e81e3.jpg",
+        "treeId": "tree-7641-iql-6",
+        "treeLabel": "Tree 6",
+        "treePhotoUrl": "uploads/tree-tree-6-9fa7c21c.jpg",
+        "funFact": "A crisp white snow tree arranged in a full colour-gradient rainbow from red at the top to purple at the base, plus a cheeky Santa hat perched on the TV."
+      },
+      {
+        "id": "teacher-8041-mxg-7",
+        "teacherId": "teacher-8041-mxg-7",
+        "teacherName": "Greg & Lynn",
+        "teacherPhotoUrl": "uploads/teacher-greg-lynn-2262ab80.jpg",
+        "treeId": "tree-8041-mxg-7",
+        "treeLabel": "Tree 7",
+        "treePhotoUrl": "uploads/tree-tree-7-34213151.jpg",
+        "funFact": "Improvisation of the year: stacked bags of British Gypsum MultiFinish plaster draped in green fabric, wrapped in red and silver tinsel, and crowned with a cream poinsettia wreath."
+      },
+      {
+        "id": "teacher-1379-19t-8",
+        "teacherId": "teacher-1379-19t-8",
+        "teacherName": "Jess",
+        "teacherPhotoUrl": "uploads/teacher-jess-98249af4.jpg",
+        "treeId": "tree-1379-19t-8",
+        "treeLabel": "Tree 8",
+        "treePhotoUrl": "uploads/tree-tree-8-2a87549f.jpg",
+        "funFact": "Classic multi-coloured retro lights reaching right up to the ceiling, topped with a rustic star and packed with polar bear and festive keepsake ornaments."
+      },
+      {
+        "id": "teacher-6767-n0z-9",
+        "teacherId": "teacher-6767-n0z-9",
+        "teacherName": "Josie",
+        "teacherPhotoUrl": "uploads/teacher-teacher-9-a0785155.jpg",
+        "treeId": "tree-6767-n0z-9",
+        "treeLabel": "Tree 9",
+        "treePhotoUrl": "uploads/tree-tree-9-ba7b9be3.jpg",
+        "funFact": "Pure showhome glamour: frosted champagne sprays, oversized dark velvet poinsettias, teal baubles, and a matching illuminated garland framing the ceiling above."
+      },
+      {
+        "id": "teacher-3127-cd0-10",
+        "teacherId": "teacher-3127-cd0-10",
+        "teacherName": "Laura",
+        "teacherPhotoUrl": "uploads/teacher-laura-13924b46.jpg",
+        "treeId": "tree-3127-cd0-10",
+        "treeLabel": "Tree 10",
+        "treePhotoUrl": "uploads/tree-tree-10-508d67d7.jpg",
+        "funFact": "Jewel-toned peacock blues, teals, and emerald baubles paired with warm micro-lights, a clip-on blue peacock, and a woven wicker basket base."
+      },
+      {
+        "id": "teacher-9381-jxc-11",
+        "teacherId": "teacher-9381-jxc-11",
+        "teacherName": "Nic",
+        "teacherPhotoUrl": "uploads/teacher-nic-0a84ac75.jpg",
+        "treeId": "tree-9381-jxc-11",
+        "treeLabel": "Tree 11",
+        "treePhotoUrl": "uploads/tree-tree-11-b4b8f24d.jpg",
+        "funFact": "Wrapped top to toe in warm copper and bronze tinsel with matching metallic baubles, soft white lights, and a crisp silver star on top."
+      },
+      {
+        "id": "teacher-1253-s5o-12",
+        "teacherId": "teacher-1253-s5o-12",
+        "teacherName": "Scarlett",
+        "teacherPhotoUrl": "uploads/teacher-teacher-12-f01ac5e6.jpg",
+        "treeId": "tree-1253-s5o-12",
+        "treeLabel": "Tree 12",
+        "treePhotoUrl": "uploads/tree-tree-12-d86a20c5.jpg",
+        "funFact": "Bursting with personality: a golden tinsel starburst topper, a plush Santa and penguin standing guard on the floor, and a line-up of Santa nesting dolls on the windowsill."
+      }
+    ],
+    "round2": [
+      {
+        "id": "r2-teacher-mxndkm8m-qih7",
+        "teacherId": "r2-teacher-mxndkm8m-qih7",
+        "teacherName": "Denise",
+        "teacherPhotoUrl": "uploads/r2-denise-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndkm8m-qih7",
+        "treeLabel": "Tree 1",
+        "treePhotoUrl": "uploads/r2-denise-tree-tq1i9x.jpg",
+        "funFact": "Glossy red finial topper, red bead garlands and silver tinsel, parked perilously close to the cat tree!"
+      },
+      {
+        "id": "r2-teacher-mxndmejw-7oml",
+        "teacherId": "r2-teacher-mxndmejw-7oml",
+        "teacherName": "Steve",
+        "teacherPhotoUrl": "uploads/r2-steve-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndmejw-7oml",
+        "treeLabel": "Tree 2",
+        "treePhotoUrl": "uploads/r2-steve-tree-tq1i9x.jpg",
+        "funFact": "Who needs pine needles? A leafy Bird of Paradise houseplant wrapped optimistically in gold-and-red tinsel, balancing two red baubles and a couple of hanging keepsakes by the patio doors."
+      },
+      {
+        "id": "r2-teacher-mxndotae-chct",
+        "teacherId": "r2-teacher-mxndotae-chct",
+        "teacherName": "Emma",
+        "teacherPhotoUrl": "uploads/r2-emma-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndotae-chct",
+        "treeLabel": "Tree 3",
+        "treePhotoUrl": "uploads/r2-emma-tree-tq1i9x.jpg",
+        "funFact": "Oversized lilac and magenta roses, purple velvet baubles, and a golden crown topper under rustic beams."
+      },
+      {
+        "id": "r2-teacher-mxndox10-5bo9",
+        "teacherId": "r2-teacher-mxndox10-5bo9",
+        "teacherName": "Jem",
+        "teacherPhotoUrl": "uploads/r2-jem-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndox10-5bo9",
+        "treeLabel": "Tree 4",
+        "treePhotoUrl": "uploads/r2-jem-tree-tq1i9x.jpg",
+        "funFact": "Compact tabletop pine with a glowing angel, gold tinsel, and a tiny robin perched near the top."
+      },
+      {
+        "id": "r2-teacher-mxndoz7p-boiq",
+        "teacherId": "r2-teacher-mxndoz7p-boiq",
+        "teacherName": "Jamie",
+        "teacherPhotoUrl": "uploads/r2-jamie-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndoz7p-boiq",
+        "treeLabel": "Tree 5",
+        "treePhotoUrl": "uploads/r2-jamie-tree-tq1i9x.jpg",
+        "funFact": "Giant red sequin bow topper, warm golden lights, and bold gold-and-burgundy poinsettia blooms."
+      },
+      {
+        "id": "r2-teacher-mxndp1mx-1lyy",
+        "teacherId": "r2-teacher-mxndp1mx-1lyy",
+        "teacherName": "Nicola",
+        "teacherPhotoUrl": "uploads/r2-nicola-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndp1mx-1lyy",
+        "treeLabel": "Tree 6",
+        "treePhotoUrl": "uploads/r2-nicola-tree-tq1i9x.jpg",
+        "funFact": "Frosted white branches bathed in electric violet-blue lights with turquoise baubles and a dark blue star."
+      },
+      {
+        "id": "r2-teacher-mxndp445-8a1a",
+        "teacherId": "r2-teacher-mxndp445-8a1a",
+        "teacherName": "Jo",
+        "teacherPhotoUrl": "uploads/r2-jo-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndp445-8a1a",
+        "treeLabel": "Tree 7",
+        "treePhotoUrl": "uploads/r2-jo-tree-tq1i9x.jpg",
+        "funFact": "Unapologetic retro multicolour fairy lights and silver tinsel glowing bright in the dark."
+      },
+      {
+        "id": "r2-teacher-mxndp6kh-itx0",
+        "teacherId": "r2-teacher-mxndp6kh-itx0",
+        "teacherName": "Shaun & Kirsty",
+        "teacherPhotoUrl": "uploads/r2-shaun-and-kirsty-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndp6kh-itx0",
+        "treeLabel": "Tree 8",
+        "treePhotoUrl": "uploads/r2-shaun-and-kirsty-tree-tq1i9x.jpg",
+        "funFact": "Cosy family keepsakes featuring a wooden birdhouse, pinecones, and a fluffy-bearded gonk on a red snowflake skirt."
+      },
+      {
+        "id": "r2-teacher-mxndp8tj-hbuw",
+        "teacherId": "r2-teacher-mxndp8tj-hbuw",
+        "teacherName": "Tony",
+        "teacherPhotoUrl": "uploads/r2-tony-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndp8tj-hbuw",
+        "treeLabel": "Tree 9",
+        "treePhotoUrl": "uploads/r2-tony-tree-tq1i9x.jpg",
+        "funFact": "Sleek monochrome silver—wide silver scroll ribbon, silver tinsel, and silver baubles by exposed brick."
+      },
+      {
+        "id": "r2-teacher-mxndpb5r-lxpy",
+        "teacherId": "r2-teacher-mxndpb5r-lxpy",
+        "teacherName": "Tor",
+        "teacherPhotoUrl": "uploads/r2-tor-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndpb5r-lxpy",
+        "treeLabel": "Tree 10",
+        "treePhotoUrl": "uploads/r2-tor-tree-tq1i9x.jpg",
+        "funFact": "Tall, slimline pencil tree dressed in sapphire-blue baubles and draped silver pearl bead chains."
+      },
+      {
+        "id": "r2-teacher-mxndpcza-8ysd",
+        "teacherId": "r2-teacher-mxndpcza-8ysd",
+        "teacherName": "Zoe",
+        "teacherPhotoUrl": "uploads/r2-zoe-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndpcza-8ysd",
+        "treeLabel": "Tree 11",
+        "treePhotoUrl": "uploads/r2-zoe-tree-tq1i9x.jpg",
+        "funFact": "Glowing blue angel topper, warm-white and jewel-bright fairy lights, and a dark wicker basket skirt beside a bunting-draped gold mirror."
+      },
+      {
+        "id": "r2-teacher-mxndpeq6-70bz",
+        "teacherId": "r2-teacher-mxndpeq6-70bz",
+        "teacherName": "Vicky",
+        "teacherPhotoUrl": "uploads/r2-vicky-portrait-tq1i9x.jpg",
+        "treeId": "r2-tree-mxndpeq6-70bz",
+        "treeLabel": "Tree 12",
+        "treePhotoUrl": "uploads/r2-vicky-tree-tq1i9x.jpg",
+        "funFact": "Champagne-gold baubles, gold finials, and delicate red-and-gold bead chains framed in a shuttered bay window."
+      }
+    ]
+  }
 }
