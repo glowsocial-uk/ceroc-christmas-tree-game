@@ -25,7 +25,6 @@ import {
 import {
   BUNDLED_IMAGES_BY_FILENAME,
   createDefaultMultiRoundConfig,
-  DEFAULT_BADGE_LOGO_URL,
 } from '../game/sampleRoster';
 import {
   GameEditionId,
@@ -35,23 +34,34 @@ import {
   TreeEntry,
 } from '../game/types';
 import {
+  DEFAULT_BADGE_LOGO_URL,
   normalizeAssetPath,
   sanitizePlainText,
   validateCustomImageUrl,
 } from '../utils/assetPaths';
+import { formatEditionDisplayLabel } from '../utils/shareScore';
+import {
+  applyBulkCluesToTeachers,
+  applySmartMixedBatchToRoster,
+  countStarterPlaceholderPairs,
+  createPairEntry,
+  removeStarterPlaceholdersFromRoster,
+  type StagedBulkItem,
+} from '../utils/bulkRosterImport';
 import {
   detectGitHubRepoTarget,
   publishMultiRoundToGitHub,
+  type PublishProgressUpdate,
   type PublishResult,
 } from '../utils/githubPublish';
 import {
   DEFAULT_JPEG_QUALITY,
-  DEFAULT_MAX_IMAGE_DIMENSION,
   estimateDataUrlBytes,
-  readImageFileAsDataUrl,
-} from '../utils/imageUpload';
+  processImageFile,
+} from '../utils/imageProcessor';
 import { generateOgBannerDataUrl } from '../utils/ogBannerGenerator';
-import { formatEditionDisplayLabel } from '../utils/shareScore';
+import { BulkCluesModal } from './BulkCluesModal';
+import { BulkPhotoUploader } from './BulkPhotoUploader';
 import { ResilientImage } from './ResilientImage';
 
 interface ManageTeachersModalProps {
@@ -106,11 +116,35 @@ export function ManageTeachersModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  // Bulk upload staging & smart placeholder state scoped per edition
+  const [stagedByEdition, setStagedByEdition] = useState<
+    Record<GameEditionId, { portraits: StagedBulkItem[]; trees: StagedBulkItem[] }>
+  >({
+    round1: { portraits: [], trees: [] },
+    round2: { portraits: [], trees: [] },
+  });
+  const [quickPairedIdsByEdition, setQuickPairedIdsByEdition] = useState<
+    Record<GameEditionId, string[]>
+  >({
+    round1: [],
+    round2: [],
+  });
+  const [replacePlaceholdersByEdition, setReplacePlaceholdersByEdition] = useState<
+    Record<GameEditionId, boolean>
+  >(() => ({
+    round1: countStarterPlaceholderPairs(gameConfig.rounds.round1) > 0,
+    round2: countStarterPlaceholderPairs(gameConfig.rounds.round2) > 0,
+  }));
+  const [updateExistingByName, setUpdateExistingByName] = useState(true);
+  const [isBulkCluesOpen, setIsBulkCluesOpen] = useState(false);
+  const [includeOgPreview, setIncludeOgPreview] = useState(true);
+
   // Ephemeral GitHub Fine-Grained PAT held strictly in component memory (never stored or logged)
   const [githubToken, setGithubToken] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
-  const [publishProgress, setPublishProgress] = useState<string | null>(null);
+  const [publishProgressState, setPublishProgressState] =
+    useState<PublishProgressUpdate | null>(null);
   const [publishResult, setPublishResult] = useState<PublishResult | null>(null);
 
   const repoTarget = useMemo(() => detectGitHubRepoTarget(), []);
@@ -118,25 +152,36 @@ export function ManageTeachersModal({
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {
-      setRoundDrafts({
-        round1: cloneRoster(gameConfig.rounds.round1),
-        round2: cloneRoster(gameConfig.rounds.round2),
-      });
+      const r1 = cloneRoster(gameConfig.rounds.round1);
+      const r2 = cloneRoster(gameConfig.rounds.round2);
+      setRoundDrafts({ round1: r1, round2: r2 });
       setDefaultRound(gameConfig.defaultRound === 'round1' ? 'round1' : 'round2');
       setEditingEdition(initialEdition);
       setBadgeLogoUrl(gameConfig.badgeLogoUrl || DEFAULT_BADGE_LOGO_URL);
       setSeasonTitle(gameConfig.seasonTitle || 'Ceroc Christmas Party Game');
+      setStagedByEdition({
+        round1: { portraits: [], trees: [] },
+        round2: { portraits: [], trees: [] },
+      });
+      setQuickPairedIdsByEdition({ round1: [], round2: [] });
+      setReplacePlaceholdersByEdition({
+        round1: countStarterPlaceholderPairs(r1) > 0,
+        round2: countStarterPlaceholderPairs(r2) > 0,
+      });
+      setUpdateExistingByName(true);
+      setIsBulkCluesOpen(false);
       setErrorMsg(null);
       setStatusMsg(null);
       setActiveTab('teachers');
-      setPublishProgress(null);
+      setPublishProgressState(null);
       setPublishResult(null);
     } else if (!isOpen && wasOpenRef.current) {
-      // Wipe token from temporary memory whenever modal closes
+      // Wipe token & temporary staged images from memory whenever modal closes
       setGithubToken('');
       setShowToken(false);
       setIsPublishing(false);
-      setPublishProgress(null);
+      setIsBulkCluesOpen(false);
+      setPublishProgressState(null);
       setPublishResult(null);
     }
     wasOpenRef.current = isOpen;
@@ -208,13 +253,15 @@ export function ManageTeachersModal({
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, {
-        maxDimension: DEFAULT_MAX_IMAGE_DIMENSION,
+      const processed = await processImageFile(file, {
+        role: 'portrait',
         quality: DEFAULT_JPEG_QUALITY,
       });
-      handleTeacherField(teacherId, 'photoUrl', dataUrl);
-      const kb = Math.max(1, Math.round(estimateDataUrlBytes(dataUrl) / 1024));
-      setStatusMsg(`${editionLabel}: teacher portrait resized & compressed (${kb} KB).`);
+      handleTeacherField(teacherId, 'photoUrl', processed.dataUrl);
+      const kb = Math.max(1, Math.round(processed.bytes / 1024));
+      setStatusMsg(
+        `${editionLabel}: teacher portrait resized (${processed.width}×${processed.height}, EXIF stripped, ${kb} KB).`,
+      );
     } catch {
       setErrorMsg('Could not process that teacher photo. Try a .jpg, .png, or .webp image.');
     }
@@ -241,13 +288,15 @@ export function ManageTeachersModal({
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, {
-        maxDimension: DEFAULT_MAX_IMAGE_DIMENSION,
+      const processed = await processImageFile(file, {
+        role: 'tree',
         quality: DEFAULT_JPEG_QUALITY,
       });
-      handleTreeField(treeId, 'photoUrl', dataUrl);
-      const kb = Math.max(1, Math.round(estimateDataUrlBytes(dataUrl) / 1024));
-      setStatusMsg(`${editionLabel}: Christmas tree photo resized & compressed (${kb} KB).`);
+      handleTreeField(treeId, 'photoUrl', processed.dataUrl);
+      const kb = Math.max(1, Math.round(processed.bytes / 1024));
+      setStatusMsg(
+        `${editionLabel}: Christmas tree photo resized (${processed.width}×${processed.height}, EXIF stripped, ${kb} KB).`,
+      );
     } catch {
       setErrorMsg('Could not process that tree photo. Try a .jpg, .png, or .webp image.');
     }
@@ -258,15 +307,220 @@ export function ManageTeachersModal({
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await readImageFileAsDataUrl(file, {
-        maxDimension: 400,
+      const processed = await processImageFile(file, {
+        role: 'logo',
         preserveTransparency: true,
       });
-      setBadgeLogoUrl(dataUrl);
+      setBadgeLogoUrl(processed.dataUrl);
       setPublishResult(null);
     } catch {
       setErrorMsg('Could not load that logo image.');
     }
+  };
+
+  const placeholderCount = countStarterPlaceholderPairs(activeDraft);
+  const replacePlaceholders =
+    placeholderCount > 0 && replacePlaceholdersByEdition[editingEdition];
+  const currentStaged = stagedByEdition[editingEdition];
+  const quickPairedIdsSet = new Set(quickPairedIdsByEdition[editingEdition]);
+  const quickPairedTeachers = teachers
+    .filter((t) => quickPairedIdsSet.has(t.id))
+    .map((teacher) => ({
+      teacher,
+      tree: trees.find((tr) => tr.id === teacher.assignedTreeId),
+    }));
+
+  const handleRemoveAllPlaceholders = () => {
+    if (placeholderCount === 0) return;
+    updateActiveRoundDraft((prev) => removeStarterPlaceholdersFromRoster(prev));
+    setStatusMsg(
+      `${editionLabel}: removed ${placeholderCount} starter placeholder ${
+        placeholderCount === 1 ? 'pair' : 'pairs'
+      }. Drop or add your real teacher & tree photos above.`,
+    );
+  };
+
+  const handleApplyMixedBatch = (items: StagedBulkItem[]) => {
+    const targetEdition = editingEdition;
+    const currentRoster = roundDrafts[targetEdition];
+    const shouldReplace =
+      countStarterPlaceholderPairs(currentRoster) > 0 &&
+      replacePlaceholdersByEdition[targetEdition];
+
+    const result = applySmartMixedBatchToRoster({
+      roster: currentRoster,
+      edition: targetEdition,
+      incomingItems: items,
+      replacePlaceholders: shouldReplace,
+      updateExistingByName,
+    });
+
+    setRoundDrafts((prev) => ({
+      ...prev,
+      [targetEdition]: result.nextRoster,
+    }));
+
+    if (
+      result.unmatchedPortraits.length > 0 ||
+      result.unmatchedTrees.length > 0
+    ) {
+      setStagedByEdition((prev) => ({
+        ...prev,
+        [targetEdition]: {
+          portraits: [...prev[targetEdition].portraits, ...result.unmatchedPortraits],
+          trees: [...prev[targetEdition].trees, ...result.unmatchedTrees],
+        },
+      }));
+    }
+
+    setErrorMsg(null);
+    setPublishResult(null);
+
+    const parts: string[] = [];
+    if (result.pairedTeachersCreated > 0) {
+      parts.push(
+        `paired ${result.pairedTeachersCreated} new ${
+          result.pairedTeachersCreated === 1 ? 'couple/teacher' : 'teachers'
+        }`,
+      );
+    }
+    if (result.updatedExistingPhotos > 0) {
+      parts.push(
+        `updated ${result.updatedExistingPhotos} existing ${
+          result.updatedExistingPhotos === 1 ? 'photo' : 'photos'
+        }`,
+      );
+    }
+    if (result.replacedPlaceholdersCount > 0) {
+      parts.push(`replaced ${result.replacedPlaceholdersCount} starter placeholders`);
+    }
+    const unmatchedCount =
+      result.unmatchedPortraits.length + result.unmatchedTrees.length;
+    if (unmatchedCount > 0) {
+      parts.push(`${unmatchedCount} sent to Unpaired Staging Tray`);
+    }
+    setStatusMsg(
+      parts.length > 0
+        ? `${editionLabel} bulk import: ${parts.join(', ')}.`
+        : `${editionLabel}: batch processed.`,
+    );
+  };
+
+  const handleAddStagedItems = (items: StagedBulkItem[]) => {
+    const targetEdition = editingEdition;
+    const portraits = items.filter((item) => item.kind === 'portrait');
+    const treePhotos = items.filter((item) => item.kind === 'tree');
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        portraits: [...prev[targetEdition].portraits, ...portraits],
+        trees: [...prev[targetEdition].trees, ...treePhotos],
+      },
+    }));
+    setErrorMsg(null);
+    setPublishResult(null);
+  };
+
+  const handleRemoveStagedItem = (kind: 'portrait' | 'tree', id: string) => {
+    const targetEdition = editingEdition;
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        portraits:
+          kind === 'portrait'
+            ? prev[targetEdition].portraits.filter((p) => p.id !== id)
+            : prev[targetEdition].portraits,
+        trees:
+          kind === 'tree'
+            ? prev[targetEdition].trees.filter((tr) => tr.id !== id)
+            : prev[targetEdition].trees,
+      },
+    }));
+  };
+
+  const handleClearStagingTray = () => {
+    const targetEdition = editingEdition;
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: { portraits: [], trees: [] },
+    }));
+  };
+
+  const handleSnapTrayPair = (portraitId: string, treeId: string): string | null => {
+    const targetEdition = editingEdition;
+    const tray = stagedByEdition[targetEdition];
+    const portraitItem = tray.portraits.find((p) => p.id === portraitId);
+    const treeItem = tray.trees.find((tr) => tr.id === treeId);
+    if (!portraitItem || !treeItem) return null;
+
+    const currentRoster = roundDrafts[targetEdition];
+    const hasPlaceholders = countStarterPlaceholderPairs(currentRoster) > 0;
+    const shouldReplace =
+      hasPlaceholders && replacePlaceholdersByEdition[targetEdition];
+
+    const baseRoster = shouldReplace
+      ? removeStarterPlaceholdersFromRoster(currentRoster)
+      : currentRoster;
+
+    const created = createPairEntry({
+      edition: targetEdition,
+      teacherName: portraitItem.suggestedName || '',
+      teacherPhotoUrl: portraitItem.dataUrl,
+      treePhotoUrl: treeItem.dataUrl,
+      treeNumber: baseRoster.trees.length + 1,
+    });
+
+    setRoundDrafts((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        ...baseRoster,
+        teachers: [...baseRoster.teachers, created.teacher],
+        trees: [...baseRoster.trees, created.tree],
+      },
+    }));
+
+    setStagedByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: {
+        portraits: prev[targetEdition].portraits.filter((p) => p.id !== portraitId),
+        trees: prev[targetEdition].trees.filter((tr) => tr.id !== treeId),
+      },
+    }));
+
+    setQuickPairedIdsByEdition((prev) => ({
+      ...prev,
+      [targetEdition]: [...prev[targetEdition], created.teacher.id],
+    }));
+
+    setErrorMsg(null);
+    setPublishResult(null);
+    setStatusMsg(
+      `${editionLabel}: snapped portrait + tree into a new pair row${
+        created.teacher.name ? ` (${created.teacher.name})` : ' — type the teacher name below'
+      }.`,
+    );
+
+    return created.teacher.id;
+  };
+
+  const handleApplyBulkClues = (
+    updatedTeachers: TeacherEntry[],
+    matchedCount: number,
+    unmatchedNames: string[],
+  ) => {
+    updateActiveRoundDraft((prev) => ({
+      ...prev,
+      teachers: updatedTeachers,
+    }));
+    setStatusMsg(
+      `${editionLabel}: applied tree descriptions to ${matchedCount} ${
+        matchedCount === 1 ? 'teacher' : 'teachers'
+      }${
+        unmatchedNames.length > 0
+          ? ` (${unmatchedNames.length} unmatched: ${unmatchedNames.join(', ')})`
+          : ''
+      }.`,
+    );
   };
 
   const handleAddTeacherPair = () => {
@@ -550,19 +804,32 @@ export function ManageTeachersModal({
     setStatusMsg(null);
     setPublishResult(null);
     setIsPublishing(true);
-    setPublishProgress('Preparing Round 2 & Round 1 lineups…');
+    setPublishProgressState({
+      phase: 'validating',
+      stepMessage: 'Preparing Round 2 & Round 1 lineups…',
+      completed: 0,
+      total: 1,
+      percent: 5,
+    });
 
     try {
-      const featuredRoster = validated.config.rounds[validated.config.defaultRound];
-      setPublishProgress(
-        `Generating 1200x630 social preview card from ${formatEditionDisplayLabel(
-          validated.config.defaultRound,
-        )}…`,
-      );
-      const ogBannerDataUrl = await generateOgBannerDataUrl(
-        featuredRoster,
-        BUNDLED_IMAGES_BY_FILENAME,
-      );
+      let ogBannerDataUrl: string | undefined;
+      if (includeOgPreview) {
+        const featuredRoster = validated.config.rounds[validated.config.defaultRound];
+        setPublishProgressState({
+          phase: 'validating',
+          stepMessage: `Rendering 1200x630 social preview card from ${formatEditionDisplayLabel(
+            validated.config.defaultRound,
+          )}…`,
+          completed: 0,
+          total: 1,
+          percent: 8,
+        });
+        ogBannerDataUrl = await generateOgBannerDataUrl(
+          featuredRoster,
+          BUNDLED_IMAGES_BY_FILENAME,
+        );
+      }
 
       const result = await publishMultiRoundToGitHub({
         config: validated.config,
@@ -570,14 +837,14 @@ export function ManageTeachersModal({
         bundledImagesByFilename: BUNDLED_IMAGES_BY_FILENAME,
         ogBannerDataUrl,
         repoTarget,
-        onProgress: (msg) => setPublishProgress(msg),
+        onProgressUpdate: (update) => setPublishProgressState(update),
       });
       setPublishResult(result);
-      setPublishProgress(null);
+      setPublishProgressState(null);
       // Apply the updated config locally right away so host can preview immediately
       onSave(validated.config);
     } catch (err) {
-      setPublishProgress(null);
+      setPublishProgressState(null);
       setErrorMsg(
         err instanceof Error
           ? err.message
@@ -773,9 +1040,41 @@ export function ManageTeachersModal({
 
           {activeTab === 'teachers' ? (
             <>
+              <BulkPhotoUploader
+                edition={editingEdition}
+                placeholderCount={placeholderCount}
+                replacePlaceholders={replacePlaceholders}
+                onChangeReplacePlaceholders={(checked) =>
+                  setReplacePlaceholdersByEdition((prev) => ({
+                    ...prev,
+                    [editingEdition]: checked,
+                  }))
+                }
+                updateExistingByName={updateExistingByName}
+                onChangeUpdateExistingByName={setUpdateExistingByName}
+                onRemoveAllPlaceholders={handleRemoveAllPlaceholders}
+                onOpenBulkClues={() => setIsBulkCluesOpen(true)}
+                stagedPortraits={currentStaged.portraits}
+                stagedTrees={currentStaged.trees}
+                onApplyMixedBatch={handleApplyMixedBatch}
+                onAddStagedItems={handleAddStagedItems}
+                onRemoveStagedItem={handleRemoveStagedItem}
+                onClearStagingTray={handleClearStagingTray}
+                onSnapTrayPair={handleSnapTrayPair}
+                quickPairedTeachers={quickPairedTeachers}
+                onUpdateTeacherField={handleTeacherField}
+                disabled={isPublishing}
+                onStatusMessage={(msg) => {
+                  setErrorMsg(null);
+                  setStatusMsg(msg);
+                }}
+                onErrorMessage={(msg) => setErrorMsg(msg)}
+              />
+
               <div className="flex items-center justify-between gap-4 flex-wrap">
                 <p className="text-xs sm:text-sm text-neutral-300">
-                  Editing <strong className="text-white">{editionLabel}</strong>. Supports 3 to 15+ pairs. Uploaded photos auto-resize to max 800px (&lt; 90 KB JPEG).
+                  Editing <strong className="text-white">{editionLabel}</strong> ({teachers.length}{' '}
+                  {teachers.length === 1 ? 'pair' : 'pairs'}). Portraits auto-resize to max 900px, trees to 1200px, and all EXIF/GPS metadata is stripped cleanly.
                 </p>
                 <button
                   type="button"
@@ -789,6 +1088,19 @@ export function ManageTeachersModal({
                 </button>
               </div>
 
+              {teachers.length === 0 ? (
+                <div
+                  data-testid="empty-pairs-notice"
+                  className="rounded-xl bg-[#1A181D] border border-dashed border-white/15 p-6 text-center space-y-2"
+                >
+                  <p className="text-sm font-semibold text-white">
+                    No pairs in {editionLabel} yet
+                  </p>
+                  <p className="text-xs text-neutral-300">
+                    Drop your real photos in the Bulk Upload workspace above or click &ldquo;Add {editionLabel} pair&rdquo; to build this lineup.
+                  </p>
+                </div>
+              ) : (
               <div className="space-y-4">
                 {teachers.map((teacher, index) => {
                   const assignedTree = trees.find((tr) => tr.id === teacher.assignedTreeId);
@@ -1042,6 +1354,7 @@ export function ManageTeachersModal({
                   );
                 })}
               </div>
+              )}
             </>
           ) : (
             <div className="space-y-6">
@@ -1345,13 +1658,49 @@ export function ManageTeachersModal({
               </button>
             </div>
 
-            {publishProgress && (
+            <label className="inline-flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeOgPreview}
+                onChange={(e) => setIncludeOgPreview(e.target.checked)}
+                disabled={isPublishing}
+                className="w-3.5 h-3.5 accent-[#F87B03] rounded cursor-pointer"
+              />
+              <span>
+                Also update 1200x630 social link preview banner (
+                <code className="text-[#FFD180]">og:image</code>) from{' '}
+                {formatEditionDisplayLabel(defaultRound)}
+              </span>
+            </label>
+
+            {publishProgressState && (
               <div
                 role="status"
-                className="flex items-center gap-2 text-xs font-medium text-[#FFD180] bg-black/40 border border-[#F87B03]/30 rounded-lg px-3 py-2"
+                data-testid="publish-progress-panel"
+                className="rounded-lg bg-black/50 border border-[#F87B03]/45 p-3 space-y-2"
               >
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                <span>{publishProgress}</span>
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#FFD180]">
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#F87B03]" aria-hidden="true" />
+                    <span>{publishProgressState.stepMessage}</span>
+                  </span>
+                  <span className="tabular-nums text-[#FFA956]">
+                    {publishProgressState.percent}%
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={publishProgressState.percent}
+                  aria-label={publishProgressState.stepMessage}
+                  className="w-full h-2 rounded-full bg-white/10 overflow-hidden"
+                >
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#D6336C] via-[#F87B03] to-[#FFD180] transition-all duration-200"
+                    style={{ width: `${publishProgressState.percent}%` }}
+                  />
+                </div>
               </div>
             )}
 
@@ -1430,6 +1779,14 @@ export function ManageTeachersModal({
           </div>
         </div>
       </div>
+
+      <BulkCluesModal
+        isOpen={isBulkCluesOpen}
+        edition={editingEdition}
+        teachers={teachers}
+        onClose={() => setIsBulkCluesOpen(false)}
+        onApplyClues={handleApplyBulkClues}
+      />
     </div>
   );
 }

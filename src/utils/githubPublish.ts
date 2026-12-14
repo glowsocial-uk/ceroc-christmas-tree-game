@@ -12,6 +12,10 @@ import {
   toPublishedAssetPath,
   validateCustomImageUrl,
 } from './assetPaths';
+import {
+  buildSafeUploadAssetPaths,
+  formatShortTimestamp,
+} from './imageProcessor';
 import { OG_LIVE_FILENAME, OG_LIVE_REPO_PATH } from './ogBannerGenerator';
 
 export const GITHUB_REPO_OWNER = 'glowsocial-uk';
@@ -23,6 +27,8 @@ export const INDEX_HTML_PATH = 'index.html';
 export const PUBLIC_BASE_URL = `https://${GITHUB_REPO_OWNER}.github.io/${GITHUB_REPO_NAME}/`;
 export const GITHUB_ACTIONS_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/actions`;
 
+export const MAX_CONCURRENT_BLOB_UPLOADS = 4;
+
 export interface GitHubRepoTarget {
   owner: string;
   repo: string;
@@ -32,6 +38,14 @@ export interface GitHubRepoTarget {
   publicBaseUrl: string;
   actionsUrl: string;
   isProduction: boolean;
+}
+
+export interface PublishProgressUpdate {
+  phase: 'validating' | 'connecting' | 'blobs' | 'committing' | 'done';
+  stepMessage: string;
+  completed: number;
+  total: number;
+  percent: number;
 }
 
 export function detectGitHubRepoTarget(hostname?: string): GitHubRepoTarget {
@@ -176,7 +190,6 @@ export function updateIndexHtmlOgTags(
       return;
     }
 
-    // Insert cleanly before </head> if the tag did not previously exist
     updated = updated.replace(
       /<\/head>/i,
       `    <meta ${attrName}="${attrValue}" content="${newContent}" />\n  </head>`,
@@ -265,24 +278,35 @@ export function validateMultiRoundForPublish(
 
 function buildResolvedRosterForPublish(params: {
   roster: RosterConfig;
+  edition?: GameEditionId;
   editionPrefix: string;
-  timestampSlug: string;
+  shortTimestamp: string;
   bundledImagesByFilename?: Record<string, string>;
   uploadsByKey: Map<string, PendingUploadBlob>;
+  usedPublishedPaths: Set<string>;
   uploads: PendingUploadBlob[];
 }): RosterConfig {
   const {
     roster,
+    edition,
     editionPrefix,
-    timestampSlug,
+    shortTimestamp,
     bundledImagesByFilename,
     uploadsByKey,
+    usedPublishedPaths,
     uploads,
   } = params;
 
+  const teacherByTreeId = new Map<string, TeacherEntry>();
+  for (const teacher of roster.teachers) {
+    if (teacher.assignedTreeId) {
+      teacherByTreeId.set(teacher.assignedTreeId, teacher);
+    }
+  }
+
   const resolveForPublish = (
     rawUrl: string,
-    kindPrefix: string,
+    kind: 'portrait' | 'tree' | 'logo',
     nameHint: string,
   ): string => {
     const trimmed = rawUrl.trim();
@@ -296,13 +320,43 @@ function buildResolvedRosterForPublish(params: {
       if (existing) {
         return existing.publishedPath;
       }
+
       const ext = extFromMimeSubtype(subtype);
-      const slug = slugifySegment(nameHint, kindPrefix);
-      const filename = editionPrefix
-        ? `${editionPrefix}-${kindPrefix}-${slug}-${timestampSlug}-${hash}.${ext}`
-        : `${kindPrefix}-${slug}-${hash}.${ext}`;
-      const publishedPath = `uploads/${filename}`;
-      const repoPath = `public/${publishedPath}`;
+
+      let publishedPath: string;
+      let repoPath: string;
+
+      if (edition) {
+        const baseCandidate = buildSafeUploadAssetPaths({
+          edition,
+          teacherNameOrSlug: nameHint,
+          kind,
+          shortTimestamp,
+          ext,
+        });
+        if (!usedPublishedPaths.has(baseCandidate.publishedPath)) {
+          publishedPath = baseCandidate.publishedPath;
+          repoPath = baseCandidate.repoPath;
+        } else {
+          const uniqueCandidate = buildSafeUploadAssetPaths({
+            edition,
+            teacherNameOrSlug: nameHint,
+            kind,
+            shortTimestamp,
+            ext,
+            uniqueSuffix: hash.slice(0, 4),
+          });
+          publishedPath = uniqueCandidate.publishedPath;
+          repoPath = uniqueCandidate.repoPath;
+        }
+      } else {
+        const legacyKindPrefix = kind === 'portrait' ? 'teacher' : kind;
+        const slug = slugifySegment(nameHint, legacyKindPrefix);
+        publishedPath = `uploads/${legacyKindPrefix}-${slug}-${hash}.${ext}`;
+        repoPath = `public/${publishedPath}`;
+      }
+
+      usedPublishedPaths.add(publishedPath);
       const blobEntry: PendingUploadBlob = {
         repoPath,
         publishedPath,
@@ -316,16 +370,24 @@ function buildResolvedRosterForPublish(params: {
     return toPublishedAssetPath(trimmed, bundledImagesByFilename);
   };
 
-  const publishedTrees: TreeEntry[] = roster.trees.map((tr, idx) => ({
-    id: tr.id,
-    label: sanitizePlainText(tr.label) || `Tree ${idx + 1}`,
-    photoUrl: resolveForPublish(tr.photoUrl, 'tree', tr.label || `tree-${idx + 1}`),
-  }));
+  const publishedTrees: TreeEntry[] = roster.trees.map((tr, idx) => {
+    const pairedTeacher = edition ? teacherByTreeId.get(tr.id) : undefined;
+    const treeSlugHint = pairedTeacher?.name || tr.label || `tree-${idx + 1}`;
+    return {
+      id: tr.id,
+      label: sanitizePlainText(tr.label) || `Tree ${idx + 1}`,
+      photoUrl: resolveForPublish(tr.photoUrl, 'tree', treeSlugHint),
+    };
+  });
 
   const publishedTeachers: TeacherEntry[] = roster.teachers.map((t, idx) => ({
     id: t.id,
     name: sanitizePlainText(t.name) || `Teacher ${idx + 1}`,
-    photoUrl: resolveForPublish(t.photoUrl, 'teacher', t.name || `teacher-${idx + 1}`),
+    photoUrl: resolveForPublish(
+      t.photoUrl,
+      'portrait',
+      t.name || `teacher-${idx + 1}`,
+    ),
     assignedTreeId: t.assignedTreeId,
     ...(sanitizePlainText(t.funFact || '')
       ? { funFact: sanitizePlainText(t.funFact || '') }
@@ -373,14 +435,16 @@ export function preparePublishPayload(
   ogBannerDataUrl?: string,
 ): PublishPayloadPlan {
   const uploadsByKey = new Map<string, PendingUploadBlob>();
+  const usedPublishedPaths = new Set<string>();
   const uploads: PendingUploadBlob[] = [];
 
   const publishedRoster = buildResolvedRosterForPublish({
     roster,
     editionPrefix: '',
-    timestampSlug: '',
+    shortTimestamp: '',
     bundledImagesByFilename,
     uploadsByKey,
+    usedPublishedPaths,
     uploads,
   });
 
@@ -423,8 +487,9 @@ export function prepareMultiRoundPublishPayload(
   publishTimestamp: number = Date.now(),
 ): MultiRoundPublishPayloadPlan {
   const uploadsByKey = new Map<string, PendingUploadBlob>();
+  const usedPublishedPaths = new Set<string>();
   const uploads: PendingUploadBlob[] = [];
-  const timestampSlug = String(Math.floor(publishTimestamp / 1000));
+  const shortTimestamp = formatShortTimestamp(publishTimestamp);
 
   const sharedSeasonTitle =
     sanitizePlainText(config.seasonTitle || '') || 'Ceroc Christmas Party Game';
@@ -435,10 +500,12 @@ export function prepareMultiRoundPublishPayload(
       badgeLogoUrl: config.badgeLogoUrl || config.rounds.round1.badgeLogoUrl,
       seasonTitle: sharedSeasonTitle,
     },
+    edition: 'round1',
     editionPrefix: 'r1',
-    timestampSlug,
+    shortTimestamp,
     bundledImagesByFilename,
     uploadsByKey,
+    usedPublishedPaths,
     uploads,
   });
 
@@ -448,10 +515,12 @@ export function prepareMultiRoundPublishPayload(
       badgeLogoUrl: config.badgeLogoUrl || config.rounds.round2.badgeLogoUrl,
       seasonTitle: sharedSeasonTitle,
     },
+    edition: 'round2',
     editionPrefix: 'r2',
-    timestampSlug,
+    shortTimestamp,
     bundledImagesByFilename,
     uploadsByKey,
+    usedPublishedPaths,
     uploads,
   });
 
@@ -515,7 +584,10 @@ function mapGitHubErrorMessage(
     return 'GitHub token was rejected or expired. Check your Fine-Grained Personal Access Token and try again.';
   }
   if (status === 403 || status === 404) {
-    return `GitHub denied access to ${repoFullName}. Make sure the token has Contents: Read and write permission on this repository.`;
+    return `GitHub denied access to ${repoFullName}. Ensure your Fine-Grained Token grants "Contents: Read and write" on this exact repository.`;
+  }
+  if (status === 429) {
+    return 'GitHub temporarily rate-limited uploads. Wait 20 seconds and click Publish Live to Site again.';
   }
   if (status === 409 || status === 422) {
     return 'GitHub branch main was updated while publishing. Please wait a moment and click Publish Live to Site again.';
@@ -559,6 +631,31 @@ async function githubRequest<T>(
   return (await response.json()) as T;
 }
 
+/**
+ * Executes async tasks with strictly bounded concurrency so GitHub API rate
+ * limits are respected while keeping multi-image bulk uploads crisp and fast.
+ */
+async function runWithBoundedConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      results[current] = await worker(items[current], current);
+    }
+  });
+
+  await Promise.all(runners);
+  return results;
+}
+
 async function commitPublishPlanToGitHub(params: {
   uploads: PendingUploadBlob[];
   publishedDataJson: string;
@@ -572,6 +669,7 @@ async function commitPublishPlanToGitHub(params: {
   publishTimestamp: number;
   repoTarget: GitHubRepoTarget;
   onProgress?: (stepMessage: string) => void;
+  onProgressUpdate?: (update: PublishProgressUpdate) => void;
   fetchFn: typeof fetch;
 }): Promise<PublishResult> {
   const {
@@ -587,10 +685,32 @@ async function commitPublishPlanToGitHub(params: {
     publishTimestamp,
     repoTarget,
     onProgress,
+    onProgressUpdate,
     fetchFn,
   } = params;
 
-  onProgress?.(`Connecting to ${repoTarget.fullName} (${repoTarget.branch})…`);
+  const totalUnits = Math.max(3, uploads.length + (ogBannerUpload ? 3 : 2));
+  const emitProgress = (
+    phase: PublishProgressUpdate['phase'],
+    stepMessage: string,
+    completedUnits: number,
+  ) => {
+    onProgress?.(stepMessage);
+    const bounded = Math.min(totalUnits, Math.max(0, completedUnits));
+    onProgressUpdate?.({
+      phase,
+      stepMessage,
+      completed: bounded,
+      total: totalUnits,
+      percent: Math.round((bounded / totalUnits) * 100),
+    });
+  };
+
+  emitProgress(
+    'connecting',
+    `Reading ${repoTarget.fullName} (${repoTarget.branch}) HEAD commit…`,
+    0,
+  );
   const refData = await githubRequest<{ object: { sha: string } }>(
     fetchFn,
     repoTarget,
@@ -615,36 +735,55 @@ async function commitPublishPlanToGitHub(params: {
   }> = [];
 
   if (uploads.length > 0) {
-    for (let i = 0; i < uploads.length; i++) {
-      const upload = uploads[i];
-      onProgress?.(
-        `Uploading compressed image ${i + 1} of ${uploads.length}…`,
-      );
-      const blob = await githubRequest<{ sha: string }>(
-        fetchFn,
-        repoTarget,
-        '/git/blobs',
-        cleanToken,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            content: upload.base64Content,
-            encoding: 'base64',
-          }),
-        },
-      );
-      treeEntries.push({
-        path: upload.repoPath,
-        mode: '100644',
-        type: 'blob',
-        sha: blob.sha,
-      });
-    }
+    let completedUploads = 0;
+    emitProgress(
+      'blobs',
+      `Uploading ${uploads.length} optimized photos to GitHub…`,
+      1,
+    );
+
+    const blobEntries = await runWithBoundedConcurrency(
+      uploads,
+      MAX_CONCURRENT_BLOB_UPLOADS,
+      async (upload) => {
+        const blob = await githubRequest<{ sha: string }>(
+          fetchFn,
+          repoTarget,
+          '/git/blobs',
+          cleanToken,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              content: upload.base64Content,
+              encoding: 'base64',
+            }),
+          },
+        );
+        completedUploads += 1;
+        emitProgress(
+          'blobs',
+          `Uploading image ${completedUploads} of ${uploads.length} to GitHub…`,
+          1 + completedUploads,
+        );
+        return {
+          path: upload.repoPath,
+          mode: '100644' as const,
+          type: 'blob' as const,
+          sha: blob.sha,
+        };
+      },
+    );
+
+    treeEntries.push(...blobEntries);
   }
 
   let ogImageUpdated = false;
   if (ogBannerUpload) {
-    onProgress?.('Uploading live 1200x630 social preview banner…');
+    emitProgress(
+      'blobs',
+      'Uploading live 1200x630 social preview banner…',
+      1 + uploads.length,
+    );
     const ogBlob = await githubRequest<{ sha: string }>(
       fetchFn,
       repoTarget,
@@ -665,7 +804,6 @@ async function commitPublishPlanToGitHub(params: {
       sha: ogBlob.sha,
     });
 
-    onProgress?.(`Updating Open Graph preview tags in index.html (${repoTarget.owner})…`);
     const indexFile = await githubRequest<{ content?: string; encoding?: string }>(
       fetchFn,
       repoTarget,
@@ -702,7 +840,11 @@ async function commitPublishPlanToGitHub(params: {
     }
   }
 
-  onProgress?.('Saving publishedGameData.json…');
+  emitProgress(
+    'committing',
+    'Committing Round 1 & Round 2 roster…',
+    totalUnits - 1,
+  );
   const jsonBlob = await githubRequest<{ sha: string }>(
     fetchFn,
     repoTarget,
@@ -723,7 +865,6 @@ async function commitPublishPlanToGitHub(params: {
     sha: jsonBlob.sha,
   });
 
-  onProgress?.(`Creating single atomic commit on ${repoTarget.branch}…`);
   const newTree = await githubRequest<{ sha: string }>(
     fetchFn,
     repoTarget,
@@ -766,6 +907,8 @@ async function commitPublishPlanToGitHub(params: {
     },
   );
 
+  emitProgress('done', 'Published live in 1 commit!', totalUnits);
+
   return {
     commitSha: newCommit.sha,
     commitUrl:
@@ -790,6 +933,7 @@ export async function publishMultiRoundToGitHub(params: {
   publishTimestamp?: number;
   repoTarget?: GitHubRepoTarget;
   onProgress?: (stepMessage: string) => void;
+  onProgressUpdate?: (update: PublishProgressUpdate) => void;
   fetchFn?: typeof fetch;
 }): Promise<PublishResult> {
   const {
@@ -800,6 +944,7 @@ export async function publishMultiRoundToGitHub(params: {
     publishTimestamp = Date.now(),
     repoTarget = detectGitHubRepoTarget(),
     onProgress,
+    onProgressUpdate,
     fetchFn = fetch,
   } = params;
 
@@ -809,6 +954,14 @@ export async function publishMultiRoundToGitHub(params: {
   }
 
   onProgress?.('Validating Round 2 and Round 1 lineups…');
+  onProgressUpdate?.({
+    phase: 'validating',
+    stepMessage: 'Validating Round 2 and Round 1 lineups…',
+    completed: 0,
+    total: 1,
+    percent: 4,
+  });
+
   const check = validateMultiRoundForPublish(config);
   if (!check.valid) {
     throw new Error(
@@ -839,6 +992,7 @@ export async function publishMultiRoundToGitHub(params: {
     publishTimestamp,
     repoTarget,
     onProgress,
+    onProgressUpdate,
     fetchFn,
   });
 }
@@ -851,6 +1005,7 @@ export async function publishRosterToGitHub(params: {
   publishTimestamp?: number;
   repoTarget?: GitHubRepoTarget;
   onProgress?: (stepMessage: string) => void;
+  onProgressUpdate?: (update: PublishProgressUpdate) => void;
   fetchFn?: typeof fetch;
 }): Promise<PublishResult> {
   const {
@@ -861,6 +1016,7 @@ export async function publishRosterToGitHub(params: {
     publishTimestamp = Date.now(),
     repoTarget = detectGitHubRepoTarget(),
     onProgress,
+    onProgressUpdate,
     fetchFn = fetch,
   } = params;
 
@@ -870,6 +1026,14 @@ export async function publishRosterToGitHub(params: {
   }
 
   onProgress?.('Validating all teacher and tree pairs…');
+  onProgressUpdate?.({
+    phase: 'validating',
+    stepMessage: 'Validating all teacher and tree pairs…',
+    completed: 0,
+    total: 1,
+    percent: 4,
+  });
+
   const check = validateRosterForPublish(roster);
   if (!check.valid) {
     throw new Error(check.error || 'Please complete all teacher and tree fields before publishing.');
@@ -891,6 +1055,7 @@ export async function publishRosterToGitHub(params: {
     publishTimestamp,
     repoTarget,
     onProgress,
+    onProgressUpdate,
     fetchFn,
   });
 }

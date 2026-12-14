@@ -4,6 +4,7 @@ import {
   assignTreeWithSwap,
   buildMultiRoundConfigFromPublishedData,
   buildRosterFromPublishedData,
+  buildRound2StarterRoster,
   buildShuffledBoard,
   createInitialRoundState,
   isTeacherCorrectForTree,
@@ -44,6 +45,21 @@ import {
   selectOgPreviewFeaturedPairs,
 } from '../utils/ogBannerGenerator';
 import { estimateDataUrlBytes } from '../utils/imageUpload';
+import {
+  buildSafeUploadAssetPaths,
+  calculateProportionalDimensions,
+  formatShortTimestamp,
+  getMaxDimensionForRole,
+} from '../utils/imageProcessor';
+import {
+  applyBulkCluesToTeachers,
+  applySmartMixedBatchToRoster,
+  classifyUploadFilename,
+  countStarterPlaceholderPairs,
+  removeStarterPlaceholdersFromRoster,
+  type StagedBulkItem,
+} from '../utils/bulkRosterImport';
+import type { PublishProgressUpdate } from '../utils/githubPublish';
 import {
   HOST_PASSCODE,
   resolveEditionFromUrl,
@@ -977,4 +993,251 @@ test('detectGitHubRepoTarget and publishMultiRoundToGitHub target production vs 
   assert.ok(requestedApiUrl.startsWith('https://api.github.com/repos/Ceroc-Socials/ceroc-christmas-tree-game'));
   assert.equal(res.round1Count, 1);
   assert.equal(res.round2Count, 1);
+});
+
+test('classifyUploadFilename classifies portrait vs tree photos and extracts clean Title Case names preserving &', () => {
+  assert.deepEqual(
+    {
+      kind: classifyUploadFilename('Dan Akers.jpg').kind,
+      name: classifyUploadFilename('Dan Akers.jpg').displayName,
+    },
+    { kind: 'portrait', name: 'Dan Akers' },
+  );
+  assert.deepEqual(
+    {
+      kind: classifyUploadFilename('Dan Akers Tree.jpg').kind,
+      name: classifyUploadFilename('Dan Akers Tree.jpg').displayName,
+    },
+    { kind: 'tree', name: 'Dan Akers' },
+  );
+  assert.deepEqual(
+    {
+      kind: classifyUploadFilename('Greg & Lynn Portrait.jpg').kind,
+      name: classifyUploadFilename('Greg & Lynn Portrait.jpg').displayName,
+    },
+    { kind: 'portrait', name: 'Greg & Lynn' },
+  );
+  assert.deepEqual(
+    {
+      kind: classifyUploadFilename('Greg_&_Lynn_Tree.jpg').kind,
+      name: classifyUploadFilename('Greg_&_Lynn_Tree.jpg').displayName,
+    },
+    { kind: 'tree', name: 'Greg & Lynn' },
+  );
+  assert.deepEqual(
+    {
+      kind: classifyUploadFilename('sarah-smith_xmas.webp').kind,
+      name: classifyUploadFilename('sarah-smith_xmas.webp').displayName,
+    },
+    { kind: 'tree', name: 'Sarah Smith' },
+  );
+
+  const whatsapp = classifyUploadFilename('WhatsApp Image 2026-12-10 at 14.32.11.jpg');
+  assert.equal(whatsapp.isGenericFilename, true);
+  assert.equal(whatsapp.displayName, '');
+});
+
+test('applySmartMixedBatchToRoster pairs named batches, updates existing rows, replaces starter placeholders, and stages unmatched photos', () => {
+  const starterR2 = buildRound2StarterRoster();
+  assert.equal(countStarterPlaceholderPairs(starterR2), 6);
+
+  const makeItem = (filename: string, dataUrl: string): StagedBulkItem => {
+    const c = classifyUploadFilename(filename);
+    return {
+      id: filename,
+      kind: c.kind,
+      dataUrl,
+      suggestedName: c.displayName,
+      originalFilename: filename,
+      bytes: 1024,
+      width: 900,
+      height: 900,
+    };
+  };
+
+  const batch1 = applySmartMixedBatchToRoster({
+    roster: starterR2,
+    edition: 'round2',
+    incomingItems: [
+      makeItem('Greg & Lynn Portrait.jpg', 'data:image/jpeg;base64,AAA='),
+      makeItem('Greg & Lynn Tree.jpg', 'data:image/jpeg;base64,BBB='),
+      makeItem('Dan Akers.jpg', 'data:image/jpeg;base64,CCC='),
+      makeItem('WhatsApp Image 2026-12-10.jpg', 'data:image/jpeg;base64,DDD='),
+    ],
+    replacePlaceholders: true,
+    updateExistingByName: true,
+  });
+
+  assert.equal(batch1.replacedPlaceholdersCount, 6);
+  assert.equal(batch1.pairedTeachersCreated, 1);
+  assert.equal(batch1.nextRoster.teachers.length, 1);
+  assert.equal(batch1.nextRoster.teachers[0]?.name, 'Greg & Lynn');
+  assert.equal(batch1.unmatchedPortraits.length, 2); // Dan Akers + WhatsApp portrait
+
+  // Dropping matching tree photo later updates existing "Greg & Lynn" rather than duplicating
+  const batch2 = applySmartMixedBatchToRoster({
+    roster: batch1.nextRoster,
+    edition: 'round2',
+    incomingItems: [
+      makeItem('Greg & Lynn Tree.jpg', 'data:image/jpeg;base64,NEW_TREE='),
+    ],
+    replacePlaceholders: false,
+    updateExistingByName: true,
+  });
+
+  assert.equal(batch2.updatedExistingPhotos, 1);
+  assert.equal(batch2.nextRoster.teachers.length, 1);
+  assert.equal(batch2.nextRoster.trees[0]?.photoUrl, 'data:image/jpeg;base64,NEW_TREE=');
+
+  // Removing placeholders cleanly leaves empty list
+  assert.equal(removeStarterPlaceholdersFromRoster(starterR2).teachers.length, 0);
+});
+
+test('applyBulkCluesToTeachers parses multi-line descriptions case-insensitively', () => {
+  const result = applyBulkCluesToTeachers(
+    [
+      { id: 't1', name: 'Greg & Lynn', photoUrl: 'a.jpg', assignedTreeId: 'tr1' },
+      { id: 't2', name: 'Dan Akers', photoUrl: 'b.jpg', assignedTreeId: 'tr2' },
+    ],
+    `greg & lynn: Warm champagne baubles & mirror star topper!
+     DAN AKERS: Real spruce with gold tinsel
+     Unknown Person: Should be skipped cleanly`,
+  );
+
+  assert.equal(result.matchedCount, 2);
+  assert.deepEqual(result.unmatchedNames, ['Unknown Person']);
+  assert.equal(
+    result.updatedTeachers[0]?.funFact,
+    'Warm champagne baubles & mirror star topper!',
+  );
+  assert.equal(result.updatedTeachers[1]?.funFact, 'Real spruce with gold tinsel');
+});
+
+test('imageProcessor proportional sizing, no upscaling, and safe URL-safe asset filenames', () => {
+  assert.equal(getMaxDimensionForRole('portrait'), 900);
+  assert.equal(getMaxDimensionForRole('tree'), 1200);
+
+  // Downscales landscape/portrait proportionally without upscaling smaller photos
+  assert.deepEqual(calculateProportionalDimensions(3600, 2700, 900), {
+    width: 900,
+    height: 675,
+  });
+  assert.deepEqual(calculateProportionalDimensions(2400, 3200, 1200), {
+    width: 900,
+    height: 1200,
+  });
+  assert.deepEqual(calculateProportionalDimensions(640, 480, 900), {
+    width: 640,
+    height: 480,
+  });
+
+  const stamp = formatShortTimestamp(1733911500000);
+  const paths = buildSafeUploadAssetPaths({
+    edition: 'round2',
+    teacherNameOrSlug: 'Greg & Lynn',
+    kind: 'portrait',
+    shortTimestamp: stamp,
+    ext: 'jpg',
+  });
+  assert.match(paths.repoPath, /^public\/uploads\/r2-greg-and-lynn-portrait-[a-z0-9]+\.jpg$/);
+  assert.equal(paths.publishedPath.includes(' '), false);
+  assert.equal(paths.publishedPath.includes('&'), false);
+});
+
+test('publishMultiRoundToGitHub uploads blobs with bounded concurrency <=4 in 1 atomic commit and emits live progress updates', async () => {
+  // Build 10 unique images across Round 2 & Round 1
+  const mkData = (seed: string) =>
+    `data:image/jpeg;base64,${Buffer.from(seed, 'utf-8').toString('base64')}`;
+
+  const r2Teachers: TeacherEntry[] = [];
+  const r2Trees: TreeEntry[] = [];
+  for (let i = 1; i <= 5; i++) {
+    r2Trees.push({ id: `r2-tr-${i}`, label: `Tree ${i}`, photoUrl: mkData(`tree-${i}`) });
+    r2Teachers.push({
+      id: `r2-te-${i}`,
+      name: `Teacher ${i}`,
+      photoUrl: mkData(`teacher-${i}`),
+      assignedTreeId: `r2-tr-${i}`,
+    });
+  }
+
+  const config: MultiRoundGameConfig = {
+    defaultRound: 'round2',
+    seasonTitle: 'Ceroc Festive 2026',
+    badgeLogoUrl: 'ceroc-logo.png',
+    rounds: {
+      round1: {
+        badgeLogoUrl: 'ceroc-logo.png',
+        trees: [{ id: 'r1-tr1', label: 'Tree 1', photoUrl: 'uploads/existing-r1.jpg' }],
+        teachers: [
+          {
+            id: 'r1-t1',
+            name: 'Existing Host',
+            photoUrl: 'uploads/existing-host.jpg',
+            assignedTreeId: 'r1-tr1',
+          },
+        ],
+      },
+      round2: {
+        badgeLogoUrl: 'ceroc-logo.png',
+        trees: r2Trees,
+        teachers: r2Teachers,
+      },
+    },
+  };
+
+  let activeBlobUploads = 0;
+  let maxConcurrentBlobUploads = 0;
+  let commitCount = 0;
+  const progressEvents: PublishProgressUpdate[] = [];
+
+  const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+
+    if (url.endsWith('/git/ref/heads/main') && method === 'GET') {
+      return new Response(JSON.stringify({ object: { sha: 'head-1' } }), { status: 200 });
+    }
+    if (url.endsWith('/git/commits/head-1') && method === 'GET') {
+      return new Response(JSON.stringify({ tree: { sha: 'base-1' } }), { status: 200 });
+    }
+    if (url.endsWith('/git/blobs') && method === 'POST') {
+      activeBlobUploads += 1;
+      maxConcurrentBlobUploads = Math.max(maxConcurrentBlobUploads, activeBlobUploads);
+      await new Promise((resolve) => setTimeout(resolve, 12));
+      activeBlobUploads -= 1;
+      return new Response(JSON.stringify({ sha: `blob-${Math.random()}` }), { status: 201 });
+    }
+    if (url.endsWith('/git/trees') && method === 'POST') {
+      return new Response(JSON.stringify({ sha: 'tree-1' }), { status: 201 });
+    }
+    if (url.endsWith('/git/commits') && method === 'POST') {
+      commitCount += 1;
+      return new Response(
+        JSON.stringify({ sha: 'atomic-sha-1', html_url: 'https://github.com/glowsocial-uk/ceroc-christmas-tree-game/commit/atomic-sha-1' }),
+        { status: 201 },
+      );
+    }
+    if (url.endsWith('/git/refs/heads/main') && method === 'PATCH') {
+      return new Response(JSON.stringify({ object: { sha: 'atomic-sha-1' } }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ message: 'Unexpected' }), { status: 500 });
+  }) as unknown as typeof fetch;
+
+  const result = await publishMultiRoundToGitHub({
+    config,
+    token: 'test-pat',
+    publishTimestamp: 1733911500000,
+    onProgressUpdate: (u) => progressEvents.push(u),
+    fetchFn: mockFetch,
+  });
+
+  assert.equal(commitCount, 1);
+  assert.equal(result.uploadedFilesCount, 10);
+  assert.ok(maxConcurrentBlobUploads >= 2 && maxConcurrentBlobUploads <= 4);
+  assert.equal(progressEvents[progressEvents.length - 1]?.percent, 100);
+  assert.equal(
+    progressEvents[progressEvents.length - 1]?.stepMessage,
+    'Published live in 1 commit!',
+  );
 });
